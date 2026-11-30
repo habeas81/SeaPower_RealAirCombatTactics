@@ -94,6 +94,7 @@ namespace SeaPowerFighterAI
             public Vector3 PullDir0;
             public bool Learned;
             public bool SawSteep;           // reversal loop has passed through the vertical
+            public Vector3 LoopAxis;        // wing direction the reversal loop is held to (along the line of sight to the emitter); zero = not chosen yet
 
             public int Leg;
             public double LegStart;
@@ -119,7 +120,11 @@ namespace SeaPowerFighterAI
 
         private static readonly Dictionary<Aircraft, Ctl> Active = new Dictionary<Aircraft, Ctl>();
 
+        // True while this mod's missile defence is flying the aircraft.
         public static bool IsActive(Aircraft ac) => ac != null && Active.ContainsKey(ac);
+
+        // True while a re-engage of the targets interrupted by a defence is still queued (see TryResume).
+        internal static bool HasPendingReengage(Aircraft ac) => ac != null && Pending.ContainsKey(ac);
 
         // Short map label of the current defence phase (null when not defending); see MapEmissionsOverlayPatch.
         public static string Label(Aircraft ac)
@@ -175,7 +180,7 @@ namespace SeaPowerFighterAI
                 return false;
             }
 
-            if (!Globals.useAdvancedEvasion || !ac.CanEvadeMissiles())
+            if (!Globals.useAdvancedEvasion || (!ac.CanEvadeMissiles() && !BreaksOffAttackRun(ac)))
             {
                 return false;
             }
@@ -191,6 +196,17 @@ namespace SeaPowerFighterAI
             MotionController mc = ac.Motioncontroller;
             return mc is FixedWingFlightPhysics || IsFormation(mc);
         }
+
+        // True when the aircraft is in the game's level/dive attack mode (which makes vanilla CanEvadeMissiles false) but
+        // is allowed to break off the run and defend: same weapons-status rule as the bomb jettison (Jettison section of
+        // the config), so a strike the player keeps committed (default: weapons Free) still presses on, as in vanilla.
+        // The defence then clears the attack tasks (AbortOffence), the game leaves its attack state and the bombs go.
+        private static bool BreaksOffAttackRun(Aircraft ac)
+        {
+            return (ac._inLevelAttackMode || ac._inDiveAttackMode) && !ac.Ap._isLarge && JettisonPatch.BombRoeAllows(ac);
+        }
+
+        private static bool InAttackRun(Aircraft ac) => ac._inLevelAttackMode || ac._inDiveAttackMode;
 
         private static readonly Dictionary<Aircraft, double> NextIneligibleLog = new Dictionary<Aircraft, double>();
 
@@ -209,7 +225,7 @@ namespace SeaPowerFighterAI
             else if (ac.IsDestroyed || !ac.HasControl) why = "no control";
             else if (ac.isLanding) why = "landing";
             else if (!Globals.useAdvancedEvasion) why = "game option AdvancedAircraftEvasion is off";
-            else if (ac._inLevelAttackMode || ac._inDiveAttackMode) why = "in a level/dive bombing attack";
+            else if (InAttackRun(ac) && !ac.Ap._isLarge) why = $"in a level/dive bombing attack, strike kept committed by weapons status {ac._weaponStatus} (Jettison BombsOn{ac._weaponStatus} = false)";
             else if (ac.Ap._isLarge) why = "large aircraft";
             else if (ac.IsPlayerObject && !Singleton<OptionsManager>.Instance.AircraftMissileEvasion) why = "game option AircraftMissileEvasion is off";
             else if (ac.IsPlayerObject && ac._playerCommandOverride) why = "player command override";
@@ -220,6 +236,9 @@ namespace SeaPowerFighterAI
         // FormationFlightPhysics is internal to the game assembly, so match it by name.
         private static bool IsFormation(MotionController mc) => mc != null && mc.GetType().Name == "FormationFlightPhysics";
 
+        // Per-aircraft fixed-update driver: starts a defence when a threat is picked (after crew reaction and
+        // own-missile support delays), runs the current phase each tick, ends it once the threat is gone, and resumes
+        // attacks afterwards.
         public static void Tick(Aircraft ac)
         {
             if (!Enabled)
@@ -252,6 +271,7 @@ namespace SeaPowerFighterAI
                         if (m == null)
                         {
                             TryResume(ac, now);
+                            DefenseFormation.TryRejoin(ac, now);
                         }
 
                         ReactAt.Remove(ac);
@@ -386,6 +406,9 @@ namespace SeaPowerFighterAI
             return $"destroyed={m.IsDestroyed} target={(m.CurrentTarget != null ? m.CurrentTarget.getUIDAndName() : "none")} targetLost={m._targetLost} forever={m.ConnectionLostForever.Value} inList={ac._dangerousMissiles.Contains(m)}";
         }
 
+        // Takes the controls for a defence against m: switches formation wingmen to free flight, stops notch/search
+        // behaviours, saves the flight-model and speed state for End and registers the controller. Returns null if
+        // the aircraft is not on fixed-wing physics.
         private static Ctl Begin(Aircraft ac, Missile m)
         {
             if (IsFormation(ac.Motioncontroller))
@@ -398,6 +421,9 @@ namespace SeaPowerFighterAI
                 return null;
             }
 
+            // Defend as an individual; the rest of the formation keeps flying the mission (DefenseFormation).
+            DefenseFormation.Leave(ac);
+
             if (NotchGuidance.IsActive(ac))
             {
                 NotchGuidance.Stop(ac, "missile defence takes over");
@@ -407,6 +433,11 @@ namespace SeaPowerFighterAI
             PostDefenseSearch.Stop(ac, "missile inbound");
 
             Vector3 threatFrom = m.transform.position - ac.transform.position;
+            // Breaking off a bomb run: the run's nose-on dive pointing and bombing altitude belong to the attack state,
+            // which ends during the defence (its onExit clears them). Restoring them at End would leave the aircraft
+            // pointing at a stale aim point and descending to bombing height, so hand back level flight at the current
+            // height instead; a resumed attack sets up its own run again.
+            bool attackRun = InAttackRun(ac);
             var c = new Ctl
             {
                 ThreatFrom = threatFrom,
@@ -414,8 +445,8 @@ namespace SeaPowerFighterAI
                 Taken = true,
                 PrevPosOverride = mc.commandPositionOverride,
                 PrevAltOverride = mc.commandAltitudeOverride,
-                PrevDirectPoint = mc._directPoint,
-                PrevAltitude = ac.DesiredAltitude.Value,
+                PrevDirectPoint = mc._directPoint && !attackRun,
+                PrevAltitude = attackRun ? ac.transform.position.y : ac.DesiredAltitude.Value,
                 PrevSpeedKt = ac.SpeedCommand.Value != null ? ac.SpeedCommand.Value.SpeedInKnots : 0f,
                 PrevMach = ac.SpeedCommand.Value?.Kind == SpeedKind.Mach ? ac.SpeedCommand.Value.SpeedInMach : 0f,
                 LastThreat = GameTime.missionElapsedTime,
@@ -431,12 +462,20 @@ namespace SeaPowerFighterAI
                 c.OffPrimary = prior.Primary;
             }
 
+            if (attackRun)
+            {
+                ModLog.Event($"DEFENSE {ac.getUIDAndName()} breaks off its bombing run to defend (weapons {ac._weaponStatus}, Jettison BombsOn{ac._weaponStatus} = true)");
+            }
+
             Describe(ac, m, out string kind, out _, out _, out _, out float rangeNm, out float tti);
             ModLog.Event($"DEFENSE start {ac.getUIDAndName()} vs {m.getUIDAndName()} kind={kind} range={rangeNm:F1}nm tti={tti:F0}s launcher={(m._launchPlatform != null ? m._launchPlatform.getUIDAndName() : "none")} guidingRadarOwner={(m._guidingRadarSystem != null && m._guidingRadarSystem._baseObject != null ? m._guidingRadarSystem._baseObject.getUIDAndName() : "none")}");
-            PostDefenseSearch.SupportWingmen(ac, m.transform.position, m._launchPlatform, "wingman defending");
+            DefenseFormation.SupportMates(ac, m.transform.position, m._launchPlatform, "wingman defending");
             return c;
         }
 
+        // Hands the controls back (see Handback), restores altitude and speed command, then either queues a re-engage
+        // of the remembered targets or starts a post-defence search. why is logged; "threat resolved..." and "error"
+        // also change the follow-up.
         private static void End(Aircraft ac, Ctl c, string why)
         {
             Active.Remove(ac);
@@ -477,11 +516,17 @@ namespace SeaPowerFighterAI
 
             if (ac.IsDestroyed)
             {
-                PostDefenseSearch.SupportWingmen(ac, c.ThreatPoint, c.M != null ? c.M._launchPlatform : null, "wingman shot down");
+                DefenseFormation.SupportMates(ac, c.ThreatPoint, c.M != null ? c.M._launchPlatform : null, "wingman shot down");
+            }
+            else
+            {
+                DefenseFormation.OnDefenseEnd(ac, c.PlayerOrderPending);
             }
 
             // Survived with nothing of its own to turn back to: search for the shooter for a while (see PostDefenseSearch).
-            if (c.OffTargets.Count == 0 && !ac.IsDestroyed && why.StartsWith("threat resolved"))
+            // Only an aircraft that could attack what it finds; one with no air-to-air missile (e.g. a bomber) goes back
+            // to its formation and mission instead (DefenseFormation).
+            if (c.OffTargets.Count == 0 && !ac.IsDestroyed && why.StartsWith("threat resolved") && DefenseFormation.HasAirToAirMissile(ac))
             {
                 PostDefenseSearch.Start(ac, c.ThreatFrom, c.M != null ? c.M._launchPlatform : null);
             }
@@ -583,6 +628,8 @@ namespace SeaPowerFighterAI
             return sb.ToString();
         }
 
+        // True when our own guided missiles need support and the threat's time-to-impact exceeds that support time plus
+        // DeferMarginSec, so the defence can wait. Logs at most every 10 s per aircraft.
         private static bool ShouldDeferForOwnMissiles(Aircraft ac, Missile m, double now)
         {
             float support = OwnSupportSec(ac);
@@ -654,6 +701,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Adds t to the targets to resume after the defence (skips null, destroyed, weapons and duplicates).
         private static void Remember(Ctl c, ObjectBase t)
         {
             if (t != null && !t.IsDestroyed && !t.isWeapon() && !c.OffTargets.Contains(t))
@@ -762,6 +810,9 @@ namespace SeaPowerFighterAI
             tti = closing > 0.05f ? range / closing : float.PositiveInfinity;
         }
 
+        // One defence tick against threat m: suppresses offence, picks and enters the phase, flies it, stores the
+        // demands for Reassert and writes a status line every LogSeconds. Ends the defence if the flight model is no
+        // longer fixed-wing.
         private static void Run(Aircraft ac, Ctl c, Missile m, double now)
         {
             var mc = ac.Motioncontroller as FixedWingFlightPhysics;
@@ -837,6 +888,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Returns the phase the defence should be in (see the decision flow at the top of the class); may set c.KinFallback
+        // when a notch stage is judged to have failed. tti is time to impact in seconds.
         private static Phase ChoosePhase(Ctl c, double now, bool radar, bool pitbull, ObjectBase guide, bool lockBroken, float tti)
         {
             if (tti <= LastDitchStartSec && !lockBroken)
@@ -896,6 +949,8 @@ namespace SeaPowerFighterAI
             return Phase.Notch;
         }
 
+        // Switches c to phase `to` and does its one-off setup (notch emitter and side, pitbull chaff, kinematic leg reset,
+        // last-ditch flags). Reversal and Hold are entered directly by StartReversal/RunReversal instead.
         private static void Enter(Aircraft ac, Ctl c, Missile m, Phase to, ObjectBase guide, double now, string kind, float rangeNm, float tti)
         {
             Phase from = c.Phase;
@@ -1021,6 +1076,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Starts the reversal once in the notch: Split-S if there is height over terrain for the loop, else Immelman if the
+        // emitter is high enough above to stay below it, else a flat reversal to the other beam (straight to Hold).
         private static void StartReversal(Aircraft ac, Ctl c, FixedWingFlightPhysics mc, double now)
         {
             // Loop diameter at the current speed and an assumed g.
@@ -1052,17 +1109,20 @@ namespace SeaPowerFighterAI
             c.PullDir0 = ac.UnityVelocityVector.normalized;
             c.Learned = false;
             c.SawSteep = false;
+            c.LoopAxis = Vector3.zero;
             mc.controlOverride = true;
             ModLog.Event($"DEFENSE {ac.getUIDAndName()} {(c.Immelman ? "Immelman" : "Split-S")} (loop {diameterFt:F0}ft, height {heightFt:F0}ft)");
         }
 
+        // Flies the reversal by direct stick input (controlInput x = pitch, z = roll) step by step, then hands back to the
+        // flight model and switches to Hold on the beam. While pulling, roll holds the loop in the notch plane
+        // (LoopPlaneRoll). MaxReversalSec is a safety timeout.
         private static void RunReversal(Aircraft ac, Ctl c, FixedWingFlightPhysics mc, double now)
         {
             Vector3 fwd = ac.transform.forward;
             float bank = Bank(ac);
             float x = 0f;
             float z = 0f;
-            bool inverted = !c.Immelman;                 // reference attitude for wings-level roll control while pulling
 
             switch (c.Step)
             {
@@ -1081,14 +1141,7 @@ namespace SeaPowerFighterAI
 
                 case RevStep.Pull:
                     x = _pullSign;
-                    // Keep the loop vertical (wings level / inverted) except near the vertical where bank is undefined.
-                    // Past the vertical the reference flips: a Split-S exits upright, an Immelman exits inverted.
-                    if (Mathf.Abs(fwd.y) < 0.7f)
-                    {
-                        bool wantInverted = c.SawSteep ? !inverted : inverted;
-                        z = Mathf.Clamp(Mathf.DeltaAngle(bank, wantInverted ? 180f : 0f) / RollGainDeg, -1f, 1f);
-                    }
-
+                    z = LoopPlaneRoll(ac, c, fwd);
                     LearnPullSign(ac, c, now);
                     // Heading flips as the nose passes the vertical, so heading alone ends the loop too early (mid-dive).
                     // Finish once the loop has gone through the vertical and the nose has come back ACROSS the horizon:
@@ -1142,6 +1195,40 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Roll input (-1..1) that keeps the reversal loop in the notch plane: the plane at right angles to the line of sight
+        // to the emitter, i.e. the near-vertical plane containing the beam heading. In a pure loop the wings never change
+        // direction, so holding the wing axis along the line of sight keeps the flight path perpendicular to it all the
+        // way round (radial speed ~0). Unlike a bank-angle target this stays defined with the nose straight up or down,
+        // where the old wings-level control had to let go and the loop drifted out of the notch.
+        private static float LoopPlaneRoll(Aircraft ac, Ctl c, Vector3 fwd)
+        {
+            if (c.Emitter != null && !c.Emitter.IsDestroyed)
+            {
+                Vector3 los = (c.Emitter.transform.position - ac.transform.position).normalized;
+                if (c.LoopAxis == Vector3.zero)
+                {
+                    // First tick of the pull: take whichever end of the line of sight the right wing already points to,
+                    // so the roll needed is small (upright and inverted entries differ only in this sign).
+                    c.LoopAxis = Vector3.Dot(ac.transform.right, los) >= 0f ? los : -los;
+                }
+                else
+                {
+                    // Follow the emitter as it moves, keeping the chosen sign.
+                    c.LoopAxis = Vector3.Dot(c.LoopAxis, los) >= 0f ? los : -los;
+                }
+            }
+
+            Vector3 want = Vector3.ProjectOnPlane(c.LoopAxis, fwd);
+            if (want.sqrMagnitude < 1e-6f)
+            {
+                return 0f;   // no axis yet (emitter gone before the pull) or nose pointing along it: hold the roll
+            }
+
+            // Rolling about the nose turns the right wing and the up vector by the same angle, and Bank() measures the
+            // up vector about the same axis, so a positive angle here is a positive (bank-increasing) roll input.
+            return Mathf.Clamp(Vector3.SignedAngle(ac.transform.right, want.normalized, fwd) / RollGainDeg, -1f, 1f);
+        }
+
         // The first time we pull, confirm the nose actually went toward our own "up"; flip the sign otherwise.
         private static void LearnPullSign(Aircraft ac, Ctl c, double now)
         {
@@ -1159,6 +1246,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // KINEMATIC: steer KinOffsetDeg left/right of directly away from the missile on alternating legs, climbing
+        // KinClimbStepFt per leg (3 steps, then back) up to KinMaxAltFt. tti in seconds; rangeNm is unused here.
         private static void RunKinematic(Aircraft ac, Ctl c, Missile m, FixedWingFlightPhysics mc, double now, float tti, float rangeNm)
         {
             Vector3 me = ac.transform.position;
@@ -1186,6 +1275,8 @@ namespace SeaPowerFighterAI
             ac.DesiredAltitude.Value = Mathf.Min(c.BaseAlt + (KinClimbStepFt / NotchModel.UnityToFt) * ((c.Leg % 3) + 1), Mathf.Max(maxY, c.BaseAlt));
         }
 
+        // LAST-DITCH: rolls the lift vector onto the missile with direct roll input and chaff, then applies a max pull
+        // at the crew-adjusted pull time-to-impact if the lift vector is aligned, or at half that time regardless.
         private static void RunLastDitch(Aircraft ac, Ctl c, Missile m, FixedWingFlightPhysics mc, float tti)
         {
             mc.controlOverride = true;
@@ -1228,6 +1319,7 @@ namespace SeaPowerFighterAI
             mc.controlInput = new Vector3(x, 0f, z);
         }
 
+        // Compass heading of the nose in degrees, -180..180 (0 = +Z).
         private static float Heading(Aircraft ac)
         {
             Vector3 f = ac.transform.forward;
@@ -1253,6 +1345,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(Aircraft), "ShouldEvadeMissile")]
     public static class MissileDefenseSuppressVanilla
     {
+        // Prefix on Aircraft.ShouldEvadeMissile: reports false and returns false (skip original) for eligible aircraft.
         private static bool Prefix(Aircraft __instance, ref bool __result)
         {
             if (MissileDefense.Eligible(__instance))
@@ -1268,6 +1361,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(FixedWingFlightPhysics), "CalculatePositionAndAltitudeErrors")]
     public static class MissileDefenseReassertPatch
     {
+        // Prefix on FixedWingFlightPhysics.CalculatePositionAndAltitudeErrors: re-applies the defence's demands just
+        // before the flight model reads them.
         private static void Prefix(FixedWingFlightPhysics __instance)
         {
             if (__instance._ac is Aircraft ac)
@@ -1280,6 +1375,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(Aircraft), "OnFixedUpdate")]
     public static class MissileDefenseTickPatch
     {
+        // Postfix on Aircraft.OnFixedUpdate: runs the missile defence tick for every aircraft.
         private static void Postfix(Aircraft __instance)
         {
             MissileDefense.Tick(__instance);
@@ -1292,6 +1388,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(Aircraft), nameof(Aircraft.SetFormationPhysicsModel))]
     public static class KeepFreeFlightPatch
     {
+        // Prefix on Aircraft.SetFormationPhysicsModel: returns false (skip original) while a defence or extend is active.
         private static bool Prefix(Aircraft __instance)
         {
             return !(MissileDefense.IsActive(__instance) || WingmanExtend.IsExtending(__instance));

@@ -5,6 +5,9 @@ using UnityEngine;
 
 namespace SeaPowerFighterAI
 {
+    // Lead pursuit for fixed-wing fighters: LeadCore holds the steering/speed/altitude logic, and the Harmony patches
+    // at the bottom apply it after vanilla's Pursuit, Aligning, MoveToEngage and IdentifyAirContact ticks
+    // (PursuitTelemetry traces it).
     // Shared lead-pursuit math. Uses the engager's actual speed and the target's actual velocity,
     // so it is correct for slow targets (helicopters) and for cruising fighters alike.
     public static class LeadCore
@@ -48,6 +51,8 @@ namespace SeaPowerFighterAI
             return Mathf.Lerp(4f, 8f, Mathf.InverseLerp(60f, 300f, timeToTarget));
         }
 
+        // Returns the target's low-passed velocity (unity units/s) using time constant tau (s). The filter state is per
+        // target, updates at most every 0.5 s and resets after a 30 s gap or a clock jump back (e.g. a reloaded save).
         private static Vector3 SmoothedVelocity(ObjectBase target, float tau)
         {
             Smoothed s = Filters.GetOrCreateValue(target);
@@ -108,6 +113,8 @@ namespace SeaPowerFighterAI
             return hasAfterburner && fuelOk && closingKt < 60f ? top : mil;
         }
 
+        // Sets the throttle telegraph to DesiredIndex when it or the actual speed command differs. Skipped when the game
+        // disallows combat speed control or remaining fuel range is under MinRangeNm.
         public static void EnsureClosureSpeed(Aircraft ac, ObjectBase target)
         {
             if (!ac.AllowCombatSpeedControl || ac.RangeOnMap.Value < MinRangeNm * NmToUnity)
@@ -172,6 +179,10 @@ namespace SeaPowerFighterAI
             return range;
         }
 
+        // Computes the lead steering point (world position) for ac against an air target: smoothed intercept, lead
+        // capped at MaxLeadDeg and narrowed to the weapon's firing arc (ap may be null) near launch range. Also sets
+        // ac.DesiredAltitude.
+        // Returns false (point unset) for non-air or weapon targets, targets inside 3 nm, or an aircraft under 20 kt.
         public static bool TryCompute(Aircraft ac, ObjectBase target, AmmunitionParameters ap, out Vector3 point)
         {
             point = default;
@@ -195,6 +206,8 @@ namespace SeaPowerFighterAI
 
             // Plan with the speed we are commanding (not the current one) while the aircraft accelerates to it.
             int idx = DesiredIndex(ac, target);
+            // Unit conversions: 4.53571 unity = 1000 ft floor; unity->ft (220.47) for the Mach-limit curve, unity->m (67.2)
+            // for the speed of sound, and m/s->unity/s (1/67.2) for the result.
             float alt = Mathf.Clamp(target.transform.position.y, 4.53571f, ac.Ap._ceiling);
             float mach = Mathf.Min(ac.Ap._speedValuesInMach[idx], ac.Ap._machLimitCurve.Evaluate(alt * 220.47266f));
             float planned = mach * Atmosphere.SpeedOfSound(alt * 67.200066f) * 0.0148809375f;
@@ -353,6 +366,8 @@ namespace SeaPowerFighterAI
             return best >= 0f && best < 0.6f;
         }
 
+        // Returns the altitude (unity Y) to fly: own altitude until within weapon max range + 10 nm (10 nm if ap is null),
+        // then the target's altitude offset by weapon/radar type, floored at 500 ft and capped at the aircraft's ceiling.
         public static float DesiredAltitudeY(Aircraft ac, ObjectBase target, AmmunitionParameters ap)
         {
             float own = ac.transform.position.y;
@@ -382,6 +397,8 @@ namespace SeaPowerFighterAI
             return Mathf.Clamp(desiredFt * FtToUnity, 4.53571f * 0.5f, ac.Ap._ceiling);
         }
 
+        // Common entry for the engage/aligning patches: manages closure speed, then overrides the steering point with the
+        // lead point unless vanilla should keep control (guiding a weapon, or a rear-aspect weapon near its envelope).
         public static void Apply(Aircraft ac, ObjectBase target, AlignUnitToTarget alignment)
         {
             // Guiding a weapon: vanilla owns speed (crank / support logic).
@@ -414,6 +431,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(AircraftStates.EngageAirContact.Pursuit), "onFixedUpdate")]
     public static class LeadPursuitPatch
     {
+        // Runs after Pursuit.onFixedUpdate; applies LeadCore to the parent EngageAirContact state's alignment target.
         private static void Postfix(AircraftStates.EngageAirContact ____parentState, Aircraft ____aircraft)
         {
             AlignUnitToTarget alignment = ____parentState?.currentAlignment;
@@ -428,6 +446,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(AircraftStates.Aligning), "onFixedUpdate")]
     public static class AligningLeadPatch
     {
+        // Runs after Aligning.onFixedUpdate; applies LeadCore only while Aligning is still the current state (vanilla may
+        // have left it during this tick).
         private static void Postfix(AircraftStates.Aligning __instance, Aircraft ____aircraft)
         {
             AlignUnitToTarget alignment = __instance.currentAlignment;
@@ -443,6 +463,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(AircraftStates.MoveToEngage), "onFixedUpdate")]
     public static class MoveToEngageLeadPatch
     {
+        // Runs after MoveToEngage.onFixedUpdate: manages closure speed and replaces the direct steering point with the lead
+        // point for the move-to-engage task's air target.
         private static void Postfix(Aircraft ____aircraft)
         {
             if (!____aircraft.HasControl)
@@ -480,6 +502,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(AircraftStates.IdentifyAirContact), "onFixedUpdate")]
     public static class IdentifyLeadPatch
     {
+        // Runs after IdentifyAirContact.onFixedUpdate (while it is still the current state) and overwrites vanilla's
+        // steering point and DesiredAltitude with the shared lead and altitude policy (no weapon, so no firing-arc limit).
         private static void Postfix(AircraftStates.IdentifyAirContact __instance, Aircraft ____aircraft, ObjectBase ____target)
         {
             if (____target == null || ____aircraft.StateMachine.CurrentState != __instance)
@@ -524,6 +548,7 @@ namespace SeaPowerFighterAI
 
         private static readonly ConditionalWeakTable<Aircraft, Entry> Entries = new ConditionalWeakTable<Aircraft, Entry>();
 
+        // Records that the mod just steered ac at setPoint for target, so the trace can report it as a mod lead for 1 s.
         internal static void Arm(Aircraft ac, ObjectBase target, Vector3 setPoint)
         {
             Entry e = Entries.GetOrCreateValue(ac);
@@ -532,6 +557,8 @@ namespace SeaPowerFighterAI
             e.Armed = GameTime.missionElapsedTime;
         }
 
+        // Returns the aircraft's current air target when the mod is not steering: latest alignment task, then the
+        // move-to-engage task, then the AI's identify target; null if none.
         private static ObjectBase FindTarget(Aircraft ac)
         {
             if (ac._alignmentTasks != null && ac._alignmentTasks.Count > 0 && ac._alignmentTasks[ac._alignmentTasks.Count - 1]._targetObject != null)
@@ -548,6 +575,8 @@ namespace SeaPowerFighterAI
             return ac._ai != null ? ac._ai._objectToIdentify : null;
         }
 
+        // Runs after FixedWingFlightPhysics.CalculatePositionAndAltitudeErrors; writes a PURSUIT trace line per aircraft
+        // with an air target at most every IntervalSeconds.
         private static void Postfix(FixedWingFlightPhysics __instance)
         {
             if (!ModLog.PursuitTrace)
@@ -642,12 +671,14 @@ namespace SeaPowerFighterAI
                    + $"idealBrg {ideal} | hdg-vs-ideal {(float.IsNaN(idealBrg) ? 0f : Wrap(myHdg - idealBrg)):0}deg";
         }
 
+        // Horizontal compass bearing of v in degrees, 0-360 (0 = +Z/north, 90 = +X/east).
         internal static float Brg(Vector3 v)
         {
             float b = Mathf.Atan2(v.x, v.z) * 57.29578f;
             return b < 0f ? b + 360f : b;
         }
 
+        // Wraps an angle in degrees into the range -180..180.
         internal static float Wrap(float a)
         {
             while (a > 180f) a -= 360f;

@@ -42,6 +42,7 @@ namespace SeaPowerFighterAI
 
         private static readonly Dictionary<Aircraft, Entry> Active = new Dictionary<Aircraft, Entry>();
 
+        // True while this aircraft is flying a notch maneuver.
         public static bool IsActive(Aircraft ac) => ac != null && Active.ContainsKey(ac);
 
         // Strictest (smallest) half-width among the emitter's active look-down radars, or 0 if it cannot be notched.
@@ -68,6 +69,7 @@ namespace SeaPowerFighterAI
             return best;
         }
 
+        // Lowers `best` (kt, 0 = none yet) to the smallest non-zero notch half-width among the working, switched-on radars.
         private static void Consider(List<SensorSystemRadar> radars, ref float best)
         {
             if (radars == null)
@@ -177,6 +179,7 @@ namespace SeaPowerFighterAI
             return radialKt < halfWidthKt * NotchModel.ChaffBloomFactor(ac) && belowFt >= NotchModel.LookDownMarginFt;
         }
 
+        // Begins (or replaces) a notch maneuver of `ac` against `emitter`; Tick does the flying.
         public static void Start(Aircraft ac, ObjectBase emitter)
         {
             if (ac == null || ac.IsDestroyed || emitter == null || ac == emitter)
@@ -189,6 +192,8 @@ namespace SeaPowerFighterAI
             ac.ShowOrderFeedback("Notching " + emitter.getUIDAndName());
         }
 
+        // Ends the maneuver if active: hands back the position override and restores the previous desired altitude.
+        // `why` is only logged.
         public static void Stop(Aircraft ac, string why)
         {
             if (ac != null && Active.TryGetValue(ac, out Entry e))
@@ -204,6 +209,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Per-physics-tick update for an aircraft in a notch: stops when the emitter is gone or silent, otherwise steers
+        // to the beam heading and holds the notch altitude. Defensive mode is used when the emitter is a missile.
         public static void Tick(Aircraft ac)
         {
             if (!Active.TryGetValue(ac, out Entry e))
@@ -309,6 +316,7 @@ namespace SeaPowerFighterAI
     {
         private static readonly string[] Names = { "setOrder", "setWaypointTask", "SetWaypointTask", "RemoveWaypoints" };
 
+        // Every method declared on ObjectBase (any overload) whose name is in Names.
         private static IEnumerable<MethodBase> TargetMethods()
         {
             foreach (string name in Names)
@@ -323,6 +331,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Postfix on those order methods: stops an active notch on that aircraft.
         private static void Postfix(ObjectBase __instance, MethodBase __originalMethod)
         {
             if (__instance is Aircraft ac && NotchGuidance.IsActive(ac))
@@ -335,6 +344,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(Aircraft), "OnFixedUpdate")]
     public static class NotchGuidanceTickPatch
     {
+        // Postfix on Aircraft.OnFixedUpdate: runs notch guidance every physics tick.
         private static void Postfix(Aircraft __instance)
         {
             NotchGuidance.Tick(__instance);

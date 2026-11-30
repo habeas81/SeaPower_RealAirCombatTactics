@@ -30,6 +30,7 @@ namespace SeaPowerFighterAI
             public bool BombsDropped;
             public int BombTries;
             public double NextBombTry;
+            public bool KeptLogged;   // "bombs kept" already logged for this aircraft
         }
 
         // Guided bombs need a ground point to "attack"; retry a few times (spaced) until the stores are gone.
@@ -39,6 +40,8 @@ namespace SeaPowerFighterAI
 
         private static readonly ConditionalWeakTable<Aircraft, State> States = new ConditionalWeakTable<Aircraft, State>();
 
+        // Postfix on AI.OnUpdate: every CheckIntervalSec, if the airborne aircraft is threatened, drops its fuel tanks and
+        // (only with a missile inbound and ROE allowing) its bombs, retrying bomb release up to the try cap.
         private static void Postfix(AI __instance, ObjectBase ____baseObject)
         {
             try
@@ -64,10 +67,20 @@ namespace SeaPowerFighterAI
                 st.NextCheck = now + CheckIntervalSec;
 
                 bool haveTanks = DropTanks && !ac._fuelTanksDropped && ac._obp._fueltankAmmunitionGroups.Count > 0;
-                bool haveBombs = DropBombs && !st.BombsDropped && BombRoeAllows(ac);
-                if (!haveTanks && !haveBombs)
+                bool roeAllows = BombRoeAllows(ac);
+                bool haveBombs = DropBombs && !st.BombsDropped && roeAllows;
+                bool reportKept = DropBombs && !st.BombsDropped && !roeAllows && !st.KeptLogged;
+                if (!haveTanks && !haveBombs && !reportKept)
                 {
                     return;
+                }
+
+                // Say once per aircraft why bombs stay aboard under missile attack, so a test can tell a committed
+                // strike from a jettison that failed.
+                if (reportKept && PostShotCrankPatch.MissileInbound(ac) && CountBombs(ac) > 0)
+                {
+                    st.KeptLogged = true;
+                    ModLog.Event($"t={now:0} JETTISON bombs kept: {ac.getUIDAndName()} missile inbound but weapons {ac._weaponStatus} keeps the strike committed (Jettison BombsOn{ac._weaponStatus} = false).");
                 }
 
                 string reason = ThreatReason(ac);
@@ -103,7 +116,8 @@ namespace SeaPowerFighterAI
 
         // Bombs are only shed when the aircraft's weapon status (ROE) is enabled for it in the config, so a strike
         // that must go in can be protected by setting the group to the status that is switched off (default: Free).
-        private static bool BombRoeAllows(Aircraft ac)
+        // MissileDefense uses the same rule to decide whether a bomb run may be broken off to defend.
+        internal static bool BombRoeAllows(Aircraft ac)
         {
             switch (ac._weaponStatus)
             {
@@ -136,17 +150,20 @@ namespace SeaPowerFighterAI
         // bomb type still on the aircraft. Bombs (including laser/GPS-guided ones such as GBU-12) are carried in the
         // launcher groups, free-fall ones in the hardpoint groups, so both are scanned. Fuel tanks are also typed
         // Bomb (subtype Fueltank) but are handled by DropFueltanks, so they are skipped here.
+        // Guided bombs skip the engage task and are released directly (see below).
         // Returns how many bombs were still aboard when called (0 = nothing left to drop).
         private static int DropBombStores(Aircraft ac, string reason, double now, int attempt)
         {
             var files = new HashSet<string>();
-            CollectBombs(ac._obp._hardpointAmmunitionGroups, files);
-            CollectBombs(ac._obp._launcherAmmunitionGroups, files);
+            var guided = new HashSet<string>();
+            CollectBombs(ac._obp._hardpointAmmunitionGroups, files, guided);
+            CollectBombs(ac._obp._launcherAmmunitionGroups, files, guided);
 
             // Laser/GPS bombs require a target; a null-target task is never executed. Aim at a sea-level point
             // ahead of the aircraft so the release is accepted.
             Vector3 fwd = ac.transform.forward;
             fwd.y = 0f;
+            // 2 Unity units (~134 m) ahead.
             Vector3 ground = ac.transform.position + fwd.normalized * 2f;
             ground.y = 0f;
 
@@ -161,7 +178,9 @@ namespace SeaPowerFighterAI
                     int want = ModLog.BombsPerJettison > 0 ? Math.Min(count, ModLog.BombsPerJettison) : count;
                     // First try the game's own jettison task; if the bombs are still aboard (laser/GPS bombs are
                     // never "usable" without a target/pod, so the task never executes) release them directly.
-                    if (attempt <= 1)
+                    // Guided bombs go straight to direct release: in 0.9.3 a no-target task on a laser bomb makes
+                    // WeaponSystem.PrepareLaserDesignator dereference the null target every frame (NullReferenceException).
+                    if (attempt <= 1 && !guided.Contains(file))
                     {
                         ac.InsertEngageTask(file, null, ground, want, -1);
                         ModLog.Event($"t={now:0} JETTISON bombs: {ac.getUIDAndName()} {file} x{want}/{count} ({reason}) try {attempt} (engage task).");
@@ -280,10 +299,35 @@ namespace SeaPowerFighterAI
                 }
             }
 
+            // The game recomputes what the aircraft can still do only when an engage task ends; this release bypasses
+            // that, so without a refresh it would still believe it can strike (no Winchester, no RTB after the defence).
+            if (released > 0)
+            {
+                ac._currentLoadoutCapabilities = ac.GetLoadoutCapabilities();
+            }
+
             return released;
         }
 
-        private static void CollectBombs(Dictionary<string, AmmunitionGroup> groups, HashSet<string> files)
+        // Number of bombs (same store types as DropBombStores) still aboard.
+        private static int CountBombs(Aircraft ac)
+        {
+            var files = new HashSet<string>();
+            var guided = new HashSet<string>();
+            CollectBombs(ac._obp._hardpointAmmunitionGroups, files, guided);
+            CollectBombs(ac._obp._launcherAmmunitionGroups, files, guided);
+            int total = 0;
+            foreach (string file in files)
+            {
+                total += ac.getAmmunitionAmountByName(file);
+            }
+
+            return total;
+        }
+
+        // Adds to 'files' the ammo file name of each bomb/cluster type in the groups (fuel tanks and sonobuoys excluded),
+        // and also to 'guided' when that store needs guidance (laser/GPS bombs).
+        private static void CollectBombs(Dictionary<string, AmmunitionGroup> groups, HashSet<string> files, HashSet<string> guided)
         {
             foreach (var group in groups)
             {
@@ -294,6 +338,10 @@ namespace SeaPowerFighterAI
                         && ap._subType != Ammunition.Type.Fueltank && ap._subType != Ammunition.Type.Sonobuoy)
                     {
                         files.Add(ap._ammunitionFileName);
+                        if (ap._requiresGuidance)
+                        {
+                            guided.Add(ap._ammunitionFileName);
+                        }
                     }
                 }
             }

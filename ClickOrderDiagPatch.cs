@@ -16,6 +16,9 @@ namespace SeaPowerFighterAI
         private static bool Prepare() => ModLog.Diagnostics;
         private static readonly Dictionary<int, double> LastLog = new Dictionary<int, double>();
 
+        // Postfix on AI.OnUpdate: for player aircraft with a pending attack target, logs the target lists, engage tasks,
+        // weapon status and engage priority (throttled per aircraft). Exceptions are swallowed so diagnostics
+        // can never break the AI tick.
         private static void Postfix(AI __instance, ObjectBase ____baseObject)
         {
             try

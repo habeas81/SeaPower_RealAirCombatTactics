@@ -18,6 +18,7 @@ namespace SeaPowerFighterAI
 
         private static readonly Dictionary<int, double> LastLog = new Dictionary<int, double>();
 
+        // Horizontal bearing of 'point' relative to t's nose, in degrees (-180..180, positive = right).
         private static float BearingOff(Transform t, Vector3 point)
         {
             Vector3 v = point - t.position;
@@ -28,6 +29,8 @@ namespace SeaPowerFighterAI
         private static readonly Dictionary<int, WeaponSystem.EngageState> LastState = new Dictionary<int, WeaponSystem.EngageState>();
         private static readonly Dictionary<int, double> LastOtherLog = new Dictionary<int, double>();
 
+        // Logs a "FIRE-BLOCK" line for a non-arc blocker on an air-to-air missile shot: immediately when the engage state
+        // changes, otherwise at most every 5 s per hardpoint. Ranges are converted to nm (27.559496 Unity units per nm).
         private static void LogOtherBlock(WeaponSystemHardpoint hp, ObjectBase me, ObjectBase target)
         {
             if (hp._ammoForEngage?._ap == null || hp._ammoForEngage._ap._type != Ammunition.Type.Missile || !target.isAirTarget())
@@ -53,6 +56,8 @@ namespace SeaPowerFighterAI
             ModLog.Event($"t={now:0} FIRE-BLOCK: {me.getUIDAndName()} {ap._ammunitionFileName} -> {target.getUIDAndName()} {rangeNm:0.0}nm: state={hp._engageState}, weapon status='{weaponStatus}', unit status='{unitStatus}', pitch-to-aim {pitch:0.0}deg, vertReq={hp._verticalAlignmentRequired}, launch range {ap._launchRangesInUnity.x / 27.559496f:0.0}-{ap._launchRangesInUnity.y / 27.559496f:0.0}nm, tgtSpd {target._velocityInKnots:0}kt (max {(ap._maxAttackVelocity < float.MaxValue ? ap._maxAttackVelocity : 0f):0}), radar {(me.IsAirSearchRadarsOn.Value ? "ON" : "OFF")}.");
         }
 
+        // Postfix on WeaponSystemHardpoint.CheckFiringConstraints: when the check failed (__result false), logs why
+        // (ARC-BLOCK for firing-arc failures, FIRE-BLOCK for any other state), throttled per hardpoint.
         public static void Postfix(WeaponSystemHardpoint __instance, bool __result)
         {
             try

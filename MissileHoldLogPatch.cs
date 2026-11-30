@@ -21,6 +21,8 @@ namespace SeaPowerFighterAI
         private static readonly Dictionary<int, WeaponSystem.EngageState> LastState = new Dictionary<int, WeaponSystem.EngageState>();
         private static readonly Dictionary<int, double> LastTime = new Dictionary<int, double>();
 
+        // Postfix on WeaponSystemHardpoint.OnUpdate: while executing a missile engage task on an air target, logs a
+        // MISSILE-HOLD line when the engage state changes, and again every RepeatSec while it stays the same.
         public static void Postfix(WeaponSystemHardpoint __instance)
         {
             try

@@ -34,6 +34,7 @@ namespace SeaPowerFighterAI
             "RemoveWaypoints", "DeleteSelectedWaypoint", "DeleteWaypoints"
         };
 
+        // Yields every non-generic ObjectBase overload named in ObjectBaseMethods, plus Aircraft.setTelegraph.
         private static IEnumerable<MethodBase> TargetMethods()
         {
             foreach (string name in ObjectBaseMethods)
@@ -50,6 +51,8 @@ namespace SeaPowerFighterAI
             yield return AccessTools.Method(typeof(Aircraft), "setTelegraph");
         }
 
+        // Postfix on each watched command method: for aircraft (when CommandTrace is on) logs a "CMD" line with the
+        // method name, unit role, arguments and caller chain. Speed commands are throttled per unit.
         private static void Postfix(ObjectBase __instance, MethodBase __originalMethod, object[] __args)
         {
             try

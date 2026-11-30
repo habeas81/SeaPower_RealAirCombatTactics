@@ -20,14 +20,17 @@ Overhauls fixed-wing fighter AI in Sea Power: smarter intercepts, missile discip
 [list]
 [*]Notch, chaff, Split-S / Immelman, hold and weave, re-notch at pitbull, last-ditch pull. Wingmen defend too.
 [*]A pilot fighting for his life ignores steering orders ("Unable, defending") and follows them once the missile is defeated.
-[*]After defeating a missile, or when a wingman is shot at or shot down, AI aircraft search toward the threat with radar on.
+[*]Formation tactics: the defender breaks formation (the lead passes on), mates with a missile for the attacker go after it, and bombers carry on with the mission. Afterwards the defender rejoins, or heads home if it has nothing left to attack with.
+[*]Bombers can break off a bombing run to defend, set per weapon status in the config.
+[*]After defeating a missile, AI fighters search toward the threat with radar on.
 [*]A defending aircraft drops its attack and re-engages when safe.
 [/list]
 
 [h2]Radar and notching[/h2]
 [list]
 [*]Doppler notch model for aircraft radars and missile seekers; chaff widens the notch. Every stock airborne radar is classified as pulse-Doppler, MTI or pulse (cannot be notched).
-[*]A missile's mid-course guidance drops while the shooter's radar cannot see a notched target.
+[*]A missile's guidance drops while the shooter's radar cannot see a notched target. Semi-active missiles (AIM-7 and similar) go blind and self-destruct if the target is not found again within 10 seconds.
+[*]Counter-notch: a fighter guiding a missile cranks and descends to pull a notching target out of the clutter.
 [*]Player notch assist: NOTCH button on the bottom bar and in the map right-click menu.
 [*]Emissions overlay shows what each unit is really radiating, using only what your side could know.
 [/list]
@@ -49,7 +52,7 @@ Overhauls fixed-wing fighter AI in Sea Power: smarter intercepts, missile discip
 Remove any local copy of the mod so it is not loaded twice.
 
 [h2]Status[/h2]
-Beta. Known issues: occasional speed loss in sustained pursuit; some priority conflicts between hot pursuit and other behaviours; semi-active (CW) radar notching is not fully modelled.
+Beta. Known issues: occasional speed loss in sustained pursuit; some priority conflicts between hot pursuit and other behaviours; ship and ground radars cannot be notched yet; missions may fail to load on the game's Public Beta branch (fix in progress).
 
 Settings are in [i]Sea Power\BepInEx\config\com.habeas81.seapower.realaircombattactics.cfg[/i]. Please report bugs with [i]SeaPowerFighterAI.log[/i] attached (set Diagnostics = true for more detail).
 

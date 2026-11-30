@@ -24,6 +24,8 @@ namespace SeaPowerFighterAI
 
         private static readonly ConditionalWeakTable<Missile, Box> Boxes = new ConditionalWeakTable<Missile, Box>();
 
+        // Postfix on Missile.CalculateInterceptAimPoint: when PursuitTrace is on, logs a MISSILE-PURSUIT geometry line for
+        // missiles guiding on air targets every IntervalSeconds (launch parameters are appended on the first line only).
         private static void Postfix(Missile __instance)
         {
             if (!ModLog.PursuitTrace)

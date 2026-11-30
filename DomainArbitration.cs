@@ -35,6 +35,8 @@ namespace SeaPowerFighterAI
         private static readonly Dictionary<long, Entry> Cache = new Dictionary<long, Entry>();
         private static readonly Dictionary<long, double> LastLog = new Dictionary<long, double>();
 
+        // Returns true if 'self' should hold fire on 'target' because a same-taskforce unit of the other domain
+        // (air vs surface/land) can hit it sooner. Result is cached per (self, target) pair for CacheSeconds.
         public static bool ShouldDefer(ObjectBase self, ObjectBase target)
         {
             if (self?._ai == null || target == null || self._taskforce == null)
@@ -59,6 +61,8 @@ namespace SeaPowerFighterAI
             return defer;
         }
 
+        // Uncached arbitration: compares self's time to impact with every eligible other-domain rival and returns
+        // true (defer) if one beats it by PriorityMargin. 'key' is the pair key used to throttle the DEFER log.
         private static bool Compute(ObjectBase self, ObjectBase target, long key, double now)
         {
             float selfRange = self._ai.MaxRangeForObject(target);
@@ -168,6 +172,9 @@ namespace SeaPowerFighterAI
             return false;
         }
 
+        // True if the rival could plausibly take this shot: armed for air (aircraft), not RTB, not busy with another
+        // target, engage priority for it below 100 (the game returns 1000 when none applies), and weapons free
+        // (or tight with the target in engagement range).
         private static bool IsEligible(ObjectBase rival, ObjectBase target)
         {
             if (rival is Aircraft && !rival._currentLoadoutCapabilities.HasAAM)

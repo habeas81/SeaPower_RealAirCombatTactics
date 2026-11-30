@@ -25,6 +25,8 @@ namespace SeaPowerFighterAI
 
         private static readonly ConditionalWeakTable<Aircraft, State> States = new ConditionalWeakTable<Aircraft, State>();
 
+        // Postfix on Aircraft.OnFixedUpdate: once per aircraft, SettleSeconds after its first tick, logs a LOADOUT header
+        // and every ammunition group. Marks the aircraft logged on error so a bad loadout is not retried every tick.
         private static void Postfix(Aircraft __instance)
         {
             State st = States.GetOrCreateValue(__instance);
@@ -62,6 +64,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Logs one LOADOUT line per non-empty ammunition group (file name, count, held amount, type, subtype, guidance).
+        // groupName labels the group category (hardpoint, launcher, gun, ...).
         private static void Dump(Aircraft ac, string groupName, Dictionary<string, AmmunitionGroup> groups)
         {
             if (groups == null)

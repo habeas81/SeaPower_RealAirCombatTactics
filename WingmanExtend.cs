@@ -70,6 +70,7 @@ namespace SeaPowerFighterAI
 
         private static readonly Dictionary<Aircraft, State> States = new Dictionary<Aircraft, State>();
 
+        // True while this wingman is in the EXTEND stage (flying away from the circle fight).
         public static bool IsExtending(Aircraft ac) => ac != null && States.TryGetValue(ac, out State s) && s.Stage == Stage.Extending;
 
         // Cease fire: end any extension in progress (the turn-in would otherwise start another attack).
@@ -99,6 +100,8 @@ namespace SeaPowerFighterAI
             EnsureAfterburner(ac);
         }
 
+        // Per-aircraft update (throttled to CheckIntervalSec): drops state for non-wingmen, then either watches the lead's
+        // fight or runs the extension in progress. Any exception aborts an active extension.
         public static void Tick(Aircraft ac)
         {
             if (!Enabled || ac == null || ac.IsDestroyed)
@@ -155,6 +158,8 @@ namespace SeaPowerFighterAI
 
         // ---- Detection ----
 
+        // Tracks the lead's fight with the nearest hostile (time and heading turned) and starts an extension once it is a
+        // genuine circle fight, no shot is in the air and nothing blocks it (see WhyBlocked).
         private static void Watch(Aircraft ac, State s, Aircraft lead, double now)
         {
             if (lead == null || lead.IsDestroyed || lead == ac || !Capable(ac) || now < s.Cooldown)
@@ -232,6 +237,7 @@ namespace SeaPowerFighterAI
             Begin(ac, s, lead, ammo, launchNm, now);
         }
 
+        // Forgets the tracked circle fight (bandit, accumulated turn, held-back log flag).
         private static void ResetFight(State s)
         {
             s.Bandit = null;
@@ -343,6 +349,8 @@ namespace SeaPowerFighterAI
 
         // ---- Extension ----
 
+        // Starts the extension: switches a formation-flying wingman to free flight physics, saves the altitude/speed/override
+        // to restore later, sets the extend distance (launchNm in nm, scaled and clamped) and the first steering point.
         private static void Begin(Aircraft ac, State s, Aircraft lead, string ammo, float launchNm, double now)
         {
             if (ac.Motioncontroller?.GetType().Name == "FormationFlightPhysics")
@@ -369,6 +377,8 @@ namespace SeaPowerFighterAI
             Reassert(ac);
         }
 
+        // One extension step: aborts (with a shortened cooldown) on any abort condition, turns in once far enough from the
+        // fight centre or after MaxExtendSec, otherwise refreshes the steering point.
         private static void RunExtend(Aircraft ac, State s, Aircraft lead, double now)
         {
             string why = null;
@@ -418,6 +428,8 @@ namespace SeaPowerFighterAI
             UpdateAim(ac, s, lead);
         }
 
+        // Sets WantPos to a point AimDistanceNm ahead, directly away from the fight centre but rotated ExtendOffsetDeg
+        // towards whichever side is closer to the current heading (so the jet does not reverse its turn).
         private static void UpdateAim(Aircraft ac, State s, Aircraft lead)
         {
             Vector3 center = FightCenter(lead, s.Bandit);
@@ -435,11 +447,14 @@ namespace SeaPowerFighterAI
             s.WantPos = ac.transform.position + dir * (AimDistanceNm * NmToUnity);
         }
 
+        // Midpoint between the lead and the bandit (world position, Unity units).
         private static Vector3 FightCenter(ObjectBase lead, ObjectBase bandit)
         {
             return (lead.transform.position + bandit.transform.position) * 0.5f;
         }
 
+        // Ends the extension (restore + full cooldown) and, if the chosen missile is still aboard and the bandit alive,
+        // orders an engage task on the bandit registered with HotPursuit. distNm is only used for logging.
         private static void TurnIn(Aircraft ac, State s, double now, float distNm)
         {
             ObjectBase bandit = s.Bandit;
@@ -475,6 +490,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Cancels an extension in progress (no-op otherwise): restores the borrowed commands and logs why.
         private static void Abort(Aircraft ac, State s, string why)
         {
             if (s.Stage != Stage.Extending)
@@ -513,6 +529,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Commands the aircraft's highest speed setting (last entry of its Mach table, i.e. full afterburner) if not already set.
         private static void EnsureAfterburner(Aircraft ac)
         {
             float[] mach = ac.Ap._speedValuesInMach;
@@ -524,12 +541,14 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Returns the vector with its vertical component removed.
         private static Vector3 Flat(Vector3 v)
         {
             v.y = 0f;
             return v;
         }
 
+        // Horizontal heading of the nose in degrees (0 = world +z, positive towards +x), range -180..180.
         private static float Heading(Aircraft ac)
         {
             Vector3 f = ac.transform.forward;
@@ -540,6 +559,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(Aircraft), "OnFixedUpdate")]
     public static class WingmanExtendTickPatch
     {
+        // Postfix on Aircraft.OnFixedUpdate: runs the wingman-extend logic every physics tick.
         private static void Postfix(Aircraft __instance)
         {
             WingmanExtend.Tick(__instance);
@@ -549,6 +569,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(FixedWingFlightPhysics), "CalculatePositionAndAltitudeErrors")]
     public static class WingmanExtendReassertPatch
     {
+        // Prefix on FixedWingFlightPhysics.CalculatePositionAndAltitudeErrors: re-applies the extension's steering point,
+        // altitude and afterburner just before the flight model reads them.
         private static void Prefix(FixedWingFlightPhysics __instance)
         {
             if (__instance._ac is Aircraft ac)

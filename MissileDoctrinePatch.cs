@@ -159,6 +159,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Fighter-shooter branch: sets result to true (hold fire) while any friendly AAM on the target is still viable,
+        // and for GraceSeconds after the last one stops being viable. A cleared pressure shot forces result to false.
         private static void EvaluateHold(ObjectBase target, ObjectBase shooter, bool vanillaHandled, ref bool result)
         {
             double now = GameTime.missionElapsedTime;
@@ -240,9 +242,11 @@ namespace SeaPowerFighterAI
             public static int AircraftCalls, AirTargetCalls, VanillaHandled, OverriddenToHold;
             private static double _next = -1.0;
 
+            // Logs the counters (verbose only) at most once every 30 s of mission time.
             public static void Heartbeat()
             {
                 double now = GameTime.missionElapsedTime;
+                // Mission time far behind the schedule means a new mission was loaded; re-arm instead of logging.
                 if (_next < 0.0 || now < _next - 30.0)
                 {
                     _next = now + 30.0;
@@ -256,6 +260,7 @@ namespace SeaPowerFighterAI
                 }
             }
 
+            // Zeroes the counters and re-arms the heartbeat timer.
             public static void Reset()
             {
                 AircraftCalls = AirTargetCalls = VanillaHandled = OverriddenToHold = 0;
@@ -304,6 +309,7 @@ namespace SeaPowerFighterAI
             return false;
         }
 
+        // True if the shooter itself has a live missile among the target's incoming weapons.
         private static bool HasOwnMissileInFlight(ObjectBase target, ObjectBase shooter)
         {
             foreach (WeaponBase weapon in target._incomingWeapons)
@@ -317,6 +323,8 @@ namespace SeaPowerFighterAI
             return false;
         }
 
+        // True if the weapon is a live missile from the shooter's taskforce that can still plausibly hit the target
+        // (within its time budget, guided, in range and not judged hopeless). Starts tracking the missile on first sight.
         private static bool IsViableFriendlyAam(WeaponBase weapon, ObjectBase target, ObjectBase shooter, double now)
         {
             if (!(weapon is Missile missile) || missile._ap == null)
@@ -404,6 +412,7 @@ namespace SeaPowerFighterAI
 
             Vector3 toTarget = target.transform.position - missile.transform.position;
             float rangeUnity = toTarget.magnitude;
+            // 27.559496 Unity units per nautical mile.
             float rangeNm = rangeUnity / 27.559496f;
             float closingKt = rangeUnity > 1f
                 ? Vector3.Dot(missile._velocityVecInUnity - target._velocityVecInUnity, toTarget / rangeUnity) / KnotsToUnityPerSec
@@ -457,6 +466,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Logs (verbose only) that a missile no longer counts against the target, once per missile.
+        // A null track is looked up from the tracking table.
         private static void LogRelease(Missile missile, MissileTrack track, ObjectBase target, string reason)
         {
             if (track != null)
@@ -539,6 +550,7 @@ namespace SeaPowerFighterAI
             return null;
         }
 
+        // Returns the unit's UID and name for log lines; "null" or "?" if it is missing or the lookup throws.
         private static string Name(ObjectBase obj)
         {
             try

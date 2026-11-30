@@ -39,6 +39,7 @@ namespace SeaPowerFighterAI
         // Set while we insert a task ourselves so the registration hook ignores it.
         public static bool Inserting;
 
+        // Drops the aircraft's hot-pursuit record (if any) and logs the reason given in why.
         public static void Cancel(Aircraft ac, string why)
         {
             if (Records.Remove(ac))
@@ -50,9 +51,11 @@ namespace SeaPowerFighterAI
         // True when the call originates from player UI input (not mission setup or automation).
         public static bool FromPlayerUi()
         {
+            // Skip this helper, the Postfix and the patched game method, so the walk starts at the method's caller.
             foreach (StackFrame f in new StackTrace(3, false).GetFrames() ?? new StackFrame[0])
             {
                 string n = f.GetMethod()?.DeclaringType?.Name ?? "";
+                // "DisplayClass139" is a compiler-generated closure class in the game UI; the name may change between game builds.
                 if (n.Contains("UnitSelectedState") || n.Contains("GetContextMenuItems") || n.Contains("DisplayClass139") || n.Contains("MouseAction"))
                 {
                     return true;
@@ -91,6 +94,8 @@ namespace SeaPowerFighterAI
     {
         private const int PlayerOrderPriority = 60;
 
+        // Hooks ObjectBase.AddEngageTask. Returns false (task not added) when an aircraft below player-order priority
+        // already has a missile task on the same air target; returns true otherwise, including on any error.
         private static bool Prefix(ObjectBase __instance, EngageTask engageTask)
         {
             try
@@ -134,6 +139,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(ObjectBase), nameof(ObjectBase.AddEngageTask))]
     public static class HotPursuitRegisterPatch
     {
+        // Runs after ObjectBase.AddEngageTask; arms a hot-pursuit record when an aircraft gets a non-auto missile task
+        // on an air target (tasks we insert ourselves are ignored via HotPursuit.Inserting).
         private static void Postfix(ObjectBase __instance, EngageTask engageTask)
         {
             try
@@ -181,6 +188,7 @@ namespace SeaPowerFighterAI
     {
         private static readonly string[] Names = { "setOrder", "setWaypointTask", "SetWaypointTask", "RemoveWaypoints" };
 
+        // Returns every overload declared on ObjectBase whose name is in Names, so all of them get the Postfix.
         private static IEnumerable<MethodBase> TargetMethods()
         {
             foreach (string name in Names)
@@ -195,6 +203,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Runs after any of the TargetMethods; cancels the aircraft's hot pursuit on a non-None setOrder,
+        // or on a waypoint change that came from the player UI.
         private static void Postfix(ObjectBase __instance, MethodBase __originalMethod, object[] __args)
         {
             try
@@ -230,6 +240,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(Aircraft), nameof(Aircraft.CeaseFire))]
     public static class CeaseFireCancelPatch
     {
+        // Runs after Aircraft.CeaseFire and clears every piece of mod attack state for that aircraft.
         private static void Postfix(Aircraft __instance)
         {
             try
@@ -250,6 +261,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(AI), nameof(AI.OnUpdate))]
     public static class HotPursuitPollPatch
     {
+        // Runs after AI.OnUpdate (____baseObject is the AI's private _baseObject). Every PollIntervalSec it cancels a
+        // stale pursuit or, if the aircraft has no task left on a live target, re-inserts a missile engage task.
         private static void Postfix(ObjectBase ____baseObject)
         {
             try
@@ -288,6 +301,7 @@ namespace SeaPowerFighterAI
                 }
 
                 // Returning home / landing / bingo: don't fight the fuel logic.
+                // RangeOnMap is remaining fuel range in Unity units (27.559496 per nm).
                 if (ac.IsLanding || ac.RangeOnMap.Value < HotPursuit.MinFuelRangeNm * 27.559496f)
                 {
                     HotPursuit.Cancel(ac, "fuel/landing");

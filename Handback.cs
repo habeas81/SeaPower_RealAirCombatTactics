@@ -14,6 +14,8 @@ namespace SeaPowerFighterAI
     // expects, and use the saved value only for states not listed here.
     internal static class Handback
     {
+        // Returns the commandPositionOverride value to restore for ac's current state; saved is the value captured when the
+        // mod behaviour began, used only for states not listed.
         internal static bool PositionOverride(ObjectBase ac, bool saved)
         {
             string state = ac?.StateMachine?.CurrentState?.GetType().Name;
@@ -39,6 +41,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Class name of ac's current state-machine state, or "none" (for logging).
         internal static string StateName(ObjectBase ac) => ac?.StateMachine?.CurrentState?.GetType().Name ?? "none";
     }
 }

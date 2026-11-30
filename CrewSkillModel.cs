@@ -40,6 +40,7 @@ namespace SeaPowerFighterAI
 
         private static readonly System.Random Rng = new System.Random();
 
+        // Returns the tuning profile for the unit's crew skill; Ultra (perfect crew) when disabled or no crew is set.
         public static Profile For(ObjectBase unit)
         {
             if (!Enabled || unit == null || unit._crew == null)
@@ -57,6 +58,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Thread-safe uniform random number in [lo, hi).
         public static double Uniform(double lo, double hi)
         {
             lock (Rng)
@@ -65,6 +67,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Crew skill name for logs, or "default" when the unit has no crew.
         public static string SkillName(ObjectBase unit) => unit?._crew != null ? unit._crew.OverallSkill.ToString() : "default";
 
         // Reaction delay for this crew: mean +/- 30 %.

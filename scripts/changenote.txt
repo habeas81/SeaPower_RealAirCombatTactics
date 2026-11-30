@@ -1,14 +1,11 @@
-[b]v0.9.4 Beta[/b]
+[b]v0.9.5 Beta[/b]
 [list]
-[*][b]Updated for Sea Power 0.9.0.[/b] Requires Anchor Chain 1.2.0 with its 1.2.0 preloader.
-[*][b]Fixed:[/b] aircraft could ignore your orders after a missile defence, notch or wingman extend, flying on at a stale point, or stay pinned at an old altitude.
-[*][b]Fixed:[/b] the defensive Split-S could carry on into the climbing half of a loop.
-[*][b]Fixed:[/b] speed handling during pursuit and defence on 0.9.0 (speed was re-commanded constantly and Mach not restored after a defence).
-[*][b]Fixed:[/b] wingman extend could send the jet climbing toward its ceiling.
-[*][b]Changed:[/b] fighters fire Sparrow-class missiles at the game's own range instead of chasing for a Sidewinder shot (0.9.0 already models target speed and evasion, so the mod's extra range cut is removed). Crew skill sets the launch range instead: green crews fire early, near the published maximum; veterans hold for a surer shot.
-[*][b]New:[/b] a pilot fighting for his life does not obey steering orders. An order given during a missile defence shows "Unable, defending" and is followed once the threat is defeated. Orders with no threat to life are obeyed at once.
-[*][b]New:[/b] post-defence search. After surviving a missile, an AI aircraft with nothing to re-engage weaves toward where the shot came from for a few minutes, radar on, checking its six, instead of flying straight on. Wingmen of an aircraft that is shot at or shot down do the same. Map tag DEF-SEARCH.
-[*][b]New:[/b] every stock airborne radar is classified for the notch model from open sources. The F-4J's AWG-10 and the F-14's AWG-9 are early pulse-Doppler; MiG-23ML/MiG-25PD and Mirage F1 radars get a wider, cruder notch; Blue Fox and the F-4D/E and F-5E radars cannot be notched.
-[*][b]Fixed:[/b] the NOTCH bottom-bar button tooltip showed "MISSING TEXT".
-[*][b]Removed:[/b] the vertical-arc fix; Sea Power 0.9.0 fixed that game bug itself.
+[*][b]Fixed:[/b] game errors (NullReferenceException in PrepareLaserDesignator) when an aircraft carrying laser-guided bombs jettisoned them. This was the error some of you saw alongside the Dynamic Campaign mod.
+[*][b]Fixed:[/b] the defensive Split-S / Immelman drifted out of the notch near the vertical, letting the shooter's radar re-lock mid-loop. The loop now stays in the notch all the way round.
+[*][b]New:[/b] semi-active missiles (AIM-7 and similar) can be notched. When the shooter's radar loses a notching target, the missile flies blind; it resumes if the radar finds the target again within 10 seconds, otherwise it self-destructs. Meanwhile the shooter keeps guiding it and does not waste another missile.
+[*][b]New:[/b] counter-notch. A fighter guiding a missile at a target that is notching it turns to its radar limit and descends below the target to pull it out of the ground clutter.
+[*][b]New:[/b] bombers can break off a bombing run to defend against a missile, if the jettison setting for their weapons status allows it. On weapons Free (default) the strike stays committed, as before.
+[*][b]New:[/b] formation tactics during a missile defence. The aircraft under fire leaves the formation to defend; if it was leading, the next wingman takes the lead and keeps flying the route. Formation mates that carry a missile for the attacker go after it; bombers without air-to-air weapons carry on with the mission. Afterwards the defender rejoins, or heads home if it has nothing left to attack with (it needs a base or recovery point to return to).
+[*][b]Changed:[/b] only aircraft with air-to-air missiles go looking for the shooter after a defence; bombers stay on their mission.
+[*][b]Fixed:[/b] after jettisoning its bombs, an aircraft still thought it could strike, so it never went Winchester (out of weapons, return to base).
 [/list]

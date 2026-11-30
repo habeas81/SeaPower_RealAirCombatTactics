@@ -29,6 +29,8 @@ namespace SeaPowerFighterAI
         private static bool _disabled;
         private static readonly Dictionary<string, double> LastLog = new Dictionary<string, double>();
 
+        // Runs after ObjectBase.GetMaxEngagementRanges and rewrites __result.KinematicRange (Unity units) by crew skill:
+        // lerped toward the label range for early shooters (fully for a pressure shot), or scaled down by HoldFraction.
         public static void Postfix(ObjectBase __instance, Ammunition ammo, ObjectBase targetObject,
             bool usePreciseKinematics, ref ObjectBase.EngagementRange __result)
         {
@@ -96,6 +98,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Logs the adjusted launch range (inputs in Unity units, printed in nm), once per LogEverySec per shooter/target.
         private static void Log(ObjectBase shooter, ObjectBase target, Ammunition ammo, float kinematic, float range, string why)
         {
             string key = shooter.GetInstanceID() + ":" + target.GetInstanceID();

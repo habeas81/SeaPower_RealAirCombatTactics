@@ -19,6 +19,8 @@ namespace SeaPowerFighterAI
         private const float LockTimeSec = 15f;         // assumed radar detect-and-lock time before a semi-active shot
         private const float DetectionBufferSec = 60f;  // extra seconds of radar-on time before the launch point
 
+        // Runs after AI.AutoAttackOpponentInRange (____baseObject is the AI's private _baseObject). For an aircraft with an
+        // air target, switches its air-search radar off while outside the radar-on gate and on inside it.
         private static void Postfix(AI __instance, ObjectBase ____baseObject)
         {
             if (!(____baseObject is Aircraft aircraft) || aircraft._obp == null || aircraft._obp._airSearchRadars.Count == 0)
@@ -149,11 +151,13 @@ namespace SeaPowerFighterAI
             return onRange;
         }
 
+        // True if any of the aircraft's alignment tasks is guiding a weapon in flight (radar is then left alone).
         private static bool IsGuidingWeapon(Aircraft aircraft)
         {
             return aircraft._alignmentTasks != null && aircraft._alignmentTasks.Any(a => a != null && a._isGuidingWeapon);
         }
 
+        // True if a live, still-guided enemy missile is targeting this aircraft.
         private static bool IsDefendingMissile(ObjectBase aircraft)
         {
             if (aircraft._incomingWeapons == null)
@@ -178,6 +182,7 @@ namespace SeaPowerFighterAI
             return false;
         }
 
+        // Logs a message for the unit, rate-limited to one line per unit every 8 s of mission time.
         private static void Log(ObjectBase unit, string message)
         {
             double now = GameTime.missionElapsedTime;
@@ -191,6 +196,7 @@ namespace SeaPowerFighterAI
             ModLog.Event($"t={now:0} {unit.getUIDAndName()} {message}");
         }
 
+        // Converts a distance in Unity units to nautical miles.
         private static float Nm(float unity)
         {
             return unity / 27.559496f;

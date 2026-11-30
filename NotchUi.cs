@@ -15,6 +15,7 @@ namespace SeaPowerFighterAI
         private readonly InteractionStateManager _manager;
         private readonly Aircraft _source;
 
+        // Creates the pick state for `source` (the aircraft that will notch); `manager` is used to pop it when done.
         public NotchState(InteractionStateManager manager, Aircraft source)
         {
             CursorName = "default";
@@ -22,6 +23,8 @@ namespace SeaPowerFighterAI
             _source = source;
         }
 
+        // Map mouse handler: right-click starts a notch against the clicked emitter (or shows why not), middle-click
+        // cancels; both pop the state and return Stop. Other events (hover) only update the cursor.
         public override Noesis.HitTestResultBehavior MouseAction(object v, Noesis.RoutedEventArgs args, GeoPosition mousePosition, MapBase map, ref bool handled)
         {
             if (args is Noesis.MouseButtonEventArgs e)
@@ -58,6 +61,7 @@ namespace SeaPowerFighterAI
             return base.MouseAction(v, args, mousePosition, map, ref handled);
         }
 
+        // The game object behind a map unit view model under the cursor, or null for anything else.
         private static ObjectBase Pick(object item) => (item as MapUnitViewModel)?.Unit?.BaseObject;
 
         // Shared by the menu and bottom-bar entries. Pressing it again while active cancels the maneuver.
@@ -83,6 +87,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(ObjectBaseViewModel), "GetContextMenuItems")]
     public static class NotchMenuPatch
     {
+        // Postfix on ObjectBaseViewModel.GetContextMenuItems: for controllable aircraft, adds "Notch" under the localized
+        // Orders submenu of the returned menu.
         private static void Postfix(ObjectBaseViewModel __instance, ObjectBase ____objectBase, TrulyObservableCollection<ContextMenuItem> __result)
         {
             try
@@ -115,6 +121,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(ObjectEffectorsViewModel), MethodType.Constructor, new[] { typeof(ObjectBase), typeof(bool) })]
     public static class NotchBottomBarPatch
     {
+        // Postfix on the ObjectEffectorsViewModel constructor: appends a NOTCH button to a controllable aircraft's
+        // bottom bar (not in waypoint-edit mode).
         private static void Postfix(ObjectEffectorsViewModel __instance, ObjectBase objectBase, bool isWaypointEdit)
         {
             try
@@ -145,6 +153,7 @@ namespace SeaPowerFighterAI
         private static readonly System.Reflection.FieldInfo NicknameField = AccessTools.Field(typeof(WeaponEntry), "<Nickname>k__BackingField");
         private static readonly System.Reflection.FieldInfo TypeField = AccessTools.Field(typeof(WeaponEntry), "<Type>k__BackingField");
 
+        // Writes the tooltip name/type into the entry's get-only properties via their backing fields.
         internal static void SetTooltip(WeaponEntry entry, string name, string type)
         {
             NameField?.SetValue(entry, name);

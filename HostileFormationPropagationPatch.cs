@@ -18,6 +18,8 @@ namespace SeaPowerFighterAI
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlottingTable, double[]> NextScan =
             new System.Runtime.CompilerServices.ConditionalWeakTable<PlottingTable, double[]>();
 
+        // Postfix on PlottingTable.Update: for each hostile air contact in a formation, forces a Hostile
+        // ForcedRelationState onto the ECS track entity of each formation-mate this table holds that is not yet hostile.
         private static void Postfix(PlottingTable __instance)
         {
             if (__instance?.LocalVehicles == null || __instance.LocalVehicles.Count == 0)
@@ -27,6 +29,7 @@ namespace SeaPowerFighterAI
 
             double[] next = NextScan.GetValue(__instance, _ => new double[1]);
             double clock = GameTime.missionElapsedTime;
+            // The second test rescans at once if the mission clock jumped backwards (e.g. a new mission was loaded).
             if (clock < next[0] && next[0] - clock < ScanIntervalSec * 2)
             {
                 return;
@@ -88,6 +91,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Verbose-only log of a propagation, throttled to once per 20 s per (table, hostile, mate).
         private static void LogPropagation(ObjectBase hostile, ObjectBase mate, PlottingTable table)
         {
             if (!ModLog.Verbose)

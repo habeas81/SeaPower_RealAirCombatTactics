@@ -99,8 +99,11 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Prefix wrapped around each of the mod's patch methods: records the start timestamp in Harmony's __state.
         private static void Begin(out long __state) => __state = Stopwatch.GetTimestamp();
 
+        // Postfix paired with Begin: adds the elapsed ticks to the stats of the timed patch method (__originalMethod is the
+        // mod's patch method here, not the game method), updates frame stats and emits a report when one is due.
         private static void End(MethodBase __originalMethod, long __state)
         {
             long ticks = Stopwatch.GetTimestamp() - __state;
@@ -135,6 +138,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Writes one PERF block (frame, GC and heap stats plus the TopN costliest patch methods) and resets the counters.
         private static void Report()
         {
             _nextReport = Time.realtimeSinceStartup + (float)ReportSec;

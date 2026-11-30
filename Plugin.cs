@@ -14,6 +14,7 @@ namespace SeaPowerFighterAI
     [ACPlugin(Plugin.PLUGIN_GUID, Plugin.PLUGIN_NAME, Plugin.PLUGIN_VERSION)]
     public class AnchorChainEntry : IAnchorChainMod
     {
+        // Called once by AnchorChain at start-up; hands off to Plugin.Init.
         public void TriggerEntryPoint() => Plugin.Init();
     }
 
@@ -21,13 +22,14 @@ namespace SeaPowerFighterAI
     {
         public const string PLUGIN_GUID = "com.habeas81.seapower.realaircombattactics";
         public const string PLUGIN_NAME = "Real Air Combat Tactics";
-        public const string PLUGIN_VERSION = "0.9.4";
+        public const string PLUGIN_VERSION = "0.9.5";
 
         // Internal logger so our patches can print debug info to the BepInEx console/log
         internal static ManualLogSource Log;
 
         private static bool _initialised;
 
+        // Mod start-up: creates the logger, loads config (via ModLog.Init), hooks crash logging and applies all patches.
         public static void Init()
         {
             // Guard: never patch twice (e.g. if the DLL ends up loaded from two places).
@@ -81,6 +83,7 @@ namespace SeaPowerFighterAI
             Perf.Init(harmony, ModLog.PerfMonitor);
         }
 
+        // AppDomain handler: writes any unhandled exception (from any source, not only this mod) to the mod log.
         private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
             try
@@ -92,6 +95,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Unity log handler: copies errors/exceptions whose stack trace mentions this mod's namespace into the mod log.
         private static void OnUnityLog(string condition, string stackTrace, LogType type)
         {
             try

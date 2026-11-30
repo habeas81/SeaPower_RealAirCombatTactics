@@ -47,6 +47,8 @@ namespace SeaPowerFighterAI
 
         public static string Path => _path;
 
+        // Reads the BepInEx config file into the static switches above (and PostDefenseSearch settings), truncates the
+        // log file with a header line and starts the 2 s background flush timer. On any failure file logging is disabled.
         public static void Init()
         {
             try
@@ -89,8 +91,10 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Logs an INFO line to the file and the BepInEx console.
         public static void Info(string message) => Write("INFO", message, null, mirrorLevel: 0);
 
+        // Appends buffered lines to the log file. Runs on the timer thread every 2 s, and immediately after WARN/ERROR.
         public static void Flush()
         {
             try
@@ -126,11 +130,14 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Logs a WARN line (file + console warning) and flushes straight away.
         public static void Warn(string message) => Write("WARN", message, null, mirrorLevel: 1);
 
         // Game-time stamped decision trace; also shown in the BepInEx console.
         public static void Event(string message) => Write("EVENT", message, null, mirrorLevel: 0);
 
+        // Logs an exception with a context label. Identical errors (same context, type and message) are logged at most
+        // MaxRepeatsPerError times, then one "suppressing" line, then nothing.
         public static void Error(string context, Exception ex)
         {
             try
@@ -176,6 +183,8 @@ namespace SeaPowerFighterAI
             return DateTime.Now.ToString("HH:mm:ss.fff");
         }
 
+        // Buffers a stamped line for the file and mirrors it to the BepInEx console (mirrorLevel 0 info, 1 warning,
+        // 2 error); EVENT lines are file-only. The ex parameter is currently unused by all callers.
         private static void Write(string level, string message, Exception ex, int mirrorLevel)
         {
             try

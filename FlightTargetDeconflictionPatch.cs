@@ -26,6 +26,8 @@ namespace SeaPowerFighterAI
         private const float PricePerNm = 0.5f;
         private const float NmToUnity = 27.559496f;
 
+        // Runs after AI.BidOnEngagement (____baseObject is the AI's private _baseObject). For an aircraft bidding on an
+        // air target, replaces the bid with one priced up by busyness and range whose action also logs the assignment.
         private static void Postfix(ObjectBase ____baseObject, Vehicle toEngage, ref WeaponAllocator.EngagementBid? __result)
         {
             if (!__result.HasValue)

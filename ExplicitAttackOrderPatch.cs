@@ -15,6 +15,7 @@ namespace SeaPowerFighterAI
         // Player-ordered targets, keyed by the shooter's instance id.
         private static readonly Dictionary<int, HashSet<ObjectBase>> Ordered = new Dictionary<int, HashSet<ObjectBase>>();
 
+        // Remembers that the player ordered shooter to attack target (null arguments are ignored).
         public static void Record(ObjectBase shooter, ObjectBase target)
         {
             if (shooter == null || target == null) return;
@@ -28,6 +29,7 @@ namespace SeaPowerFighterAI
         // mission: drop destroyed/unloaded targets, and shooters with nothing left.
         private static readonly List<int> EmptyIds = new List<int>();
 
+        // Removes null/destroyed targets from every shooter's set, then removes shooters whose set is now empty.
         private static void Prune()
         {
             EmptyIds.Clear();
@@ -40,12 +42,14 @@ namespace SeaPowerFighterAI
             foreach (int id in EmptyIds) Ordered.Remove(id);
         }
 
+        // True if shooter is an aircraft that the player ordered to attack this (still alive) target.
         public static bool IsPlayerOrdered(ObjectBase shooter, ObjectBase target)
         {
             if (!(shooter is Aircraft) || target == null || target.IsDestroyed) return false;
             return Ordered.TryGetValue(shooter.GetInstanceID(), out var set) && set.Contains(target);
         }
 
+        // Forgets every player-ordered target for this shooter (used on cease fire).
         public static void Clear(ObjectBase shooter)
         {
             if (shooter != null) Ordered.Remove(shooter.GetInstanceID());
@@ -59,6 +63,8 @@ namespace SeaPowerFighterAI
         private static MethodBase TargetMethod() =>
             AccessTools.Method(AccessTools.TypeByName("SeapowerUI.ViewModels.UnitSelectedState"), "AircraftAttackByClick");
 
+        // Runs after UnitSelectedState.AircraftAttackByClick (obj is the ordered aircraft, mvm the clicked map unit).
+        // Records the order for obj and its formation's aircraft, then queues an engage task against an air target.
         private static void Postfix(object mvm, ObjectBase obj)
         {
             // mvm is a MapUnitViewModel; its Unit.BaseObject is the clicked target.
@@ -78,6 +84,8 @@ namespace SeaPowerFighterAI
                 CommitEngage(obj, target);
         }
 
+        // Queues a one-shot engage task with the loaded missile that has the longest max launch range, unless the
+        // shooter already has an engage task, has no AI, or carries no suitable missile.
         internal static void CommitEngage(ObjectBase shooter, ObjectBase target)
         {
             if (shooter._currentEngageTasks.Count > 0 || shooter._ai == null) return;
@@ -91,6 +99,7 @@ namespace SeaPowerFighterAI
                 if (am._ap._launchRangesInUnity.y > bestRange) { bestRange = am._ap._launchRangesInUnity.y; best = name; }
             }
             if (best == null) return;
+            // Priority 66 is above DuplicateEngageTaskGuardPatch's player-order threshold (60), so that guard lets it through.
             shooter.InsertEngageTask(best, target, UnityEngine.Vector3.zero, 1, 66, false);
             ModLog.Event($"CLICK-ORDER engage task queued: {shooter.getUIDAndName()} {best} -> {target.getUIDAndName()}");
         }
@@ -110,6 +119,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(AI), "ShouldAbandonAirChase")]
     public static class ExplicitOrderAbandonPatch
     {
+        // Runs after AI.ShouldAbandonAirChase; forces the result to false so a player-ordered chase is never abandoned.
         private static void Postfix(ObjectBase target, ref bool __result, ObjectBase ____baseObject)
         {
             if (__result && ExplicitOrder.IsPlayerOrdered(____baseObject, target))

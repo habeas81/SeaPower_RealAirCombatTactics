@@ -24,6 +24,7 @@ namespace SeaPowerFighterAI
         private const float BaseCloserFactor = 1.0f;     // tanker is used only if intercept distance <= base distance * this
         private const int MaxRouteLegs = 12;             // tanker waypoints considered
         private const float StraightLineHorizonUnits = 55000f; // ~2000 nm: "keeps going straight" fallback leg
+        // 1 kt = 0.514444 m/s, divided by 67.2 m per world unit.
         private const float KtToUnitsPerSec = 0.0076554087f;
         private const float ReachFraction = 0.9f;         // vanilla: tanker must be within 90% of remaining range
         private const float ReachMarginKm = 20f;          // extra slack so the rendezvous itself is not the last drop of fuel
@@ -49,6 +50,8 @@ namespace SeaPowerFighterAI
             return false;
         }
 
+        // Picks the friendly tanker with the shortest reachable intercept and orders the aircraft to refuel from it.
+        // Returns true if the Refuel order took (suppresses vanilla BingoFuel RTB), false to let vanilla RTB happen.
         private static bool TryStart(Aircraft ac)
         {
             if (ac._taskforce == null)
@@ -148,6 +151,7 @@ namespace SeaPowerFighterAI
             return ok;
         }
 
+        // Returns the number of expendable non-gun weapons left (missiles, bombs, rockets, torpedoes, ASROC).
         private static int CountNonGunWeapons(Aircraft ac)
         {
             int total = 0;
@@ -174,6 +178,7 @@ namespace SeaPowerFighterAI
             return total;
         }
 
+        // True if taskforces a and b may share tankers: same side, or (with AllowAlliedTankers) Player and Ally.
         private static bool SameCoalition(Taskforce a, Taskforce b)
         {
             if (a == b || a.Side == b.Side)
@@ -189,6 +194,7 @@ namespace SeaPowerFighterAI
             return IsFriendly(a.Side) && IsFriendly(b.Side);
         }
 
+        // True for the Player and Ally sides.
         private static bool IsFriendly(Taskforce.TfType s)
         {
             return s == Taskforce.TfType.Player || s == Taskforce.TfType.Ally;
@@ -356,6 +362,7 @@ namespace SeaPowerFighterAI
             return -1f;
         }
 
+        // Logs msg at Info level at most once per LogIntervalSec of mission time per aircraft.
         private static void Throttled(Aircraft ac, string msg)
         {
             double now = GameTime.missionElapsedTime;

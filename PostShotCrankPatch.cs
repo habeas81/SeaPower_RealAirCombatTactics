@@ -12,6 +12,12 @@ namespace SeaPowerFighterAI
     //   * ANY guided missile that still needs the launcher (semi-active Fox 1, or a Fox 3 that has not gone pitbull yet)
     //     -> vanilla keeps control. Its crank already keeps every supported target inside the radar gimbal limits,
     //        and leaving it alone is what stops us from spoiling the guidance of the missiles still in flight.
+    //     EXCEPT when the supported target is notching our radar (beaming in our look-down, or already lost in the
+    //     notch) -> COUNTER-NOTCH, after a crew reaction delay: crank to the gimbal limit on the side opposite the
+    //     target's travel (the line of sight swings faster, so the beaming target's radial speed grows out of the
+    //     notch) and descend to below the target's height (it moves off the ground clutter onto a sky background,
+    //     which the look-down rule in NotchModel requires). Only with a single supported target, so the turn cannot
+    //     drop another missile's target out of the gimbal.
     //   * ALL guided missiles are active (pitbull) -> we take over, because the launcher is no longer needed:
     //       1. A missile is inbound on us             -> DEFENSIVE (beam, stay fast).
     //       2. Any nearby hostile is hot and closing  -> DEFENSIVE (beam off the nearest hot threat).
@@ -43,8 +49,20 @@ namespace SeaPowerFighterAI
         // Remaining fuel range (nm) required before committing to a new target (RangeOnMap is in unity units).
         private const float MinFuelForNewTarget = 120f * NmToUnity;
         private const float KnotsToUnity = 0.0076554087f;
+        // Counter-notch: a target beaming at under this multiple of our radar's notch half-width (in our look-down)
+        // counts as notching, before the radar actually drops it.
+        private const float CounterCueWidthFactor = 2f;
+        // Margin (deg) kept inside the radar's horizontal view arc while cranking, as vanilla's crank does.
+        private const float CounterGimbalMarginDeg = 5f;
+        // Height (ft) below the target to aim for, so it sits clear of the clutter in our view.
+        private const float CounterBelowTargetFt = 1000f;
+        // Never descend below this height (ft) above the surface while countering.
+        private const float CounterMinAglFt = 2000f;
+        // Keep countering this long (s) after the last notch cue, so a target flickering at the notch edge does
+        // not make us flip back and forth.
+        private const double CounterReleaseSec = 4.0;
 
-        private enum Mode { None, Defensive, Press }
+        private enum Mode { None, Defensive, Press, CounterNotch }
 
         // Per-aircraft memory: the defensive turn side (never flips mid-turn), the current mode and when it began.
         private class CrankState
@@ -55,6 +73,9 @@ namespace SeaPowerFighterAI
             public double ModeSince;
             public double LastSeen;
             public bool Logged;
+            public double CounterReactAt = -1;   // when the crew acts on the notch cue (-1 = no cue pending)
+            public double LastCue;                // last time the notch cue was seen
+            public float CounterSide;             // crank side while countering (+1 right, -1 left)
         }
 
         // Map label while the post-launch crank is running (null otherwise).
@@ -65,7 +86,7 @@ namespace SeaPowerFighterAI
                 return null;
             }
 
-            return s.Mode == Mode.Defensive ? "CRANK" : s.Mode == Mode.Press ? "PRESS" : null;
+            return s.Mode == Mode.Defensive ? "CRANK" : s.Mode == Mode.Press ? "PRESS" : s.Mode == Mode.CounterNotch ? "CTR-NOTCH" : null;
         }
 
         private static readonly ConditionalWeakTable<Aircraft, CrankState> States = new ConditionalWeakTable<Aircraft, CrankState>();
@@ -154,6 +175,7 @@ namespace SeaPowerFighterAI
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlottingTable, ContactCache> ContactCaches =
             new System.Runtime.CompilerServices.ConditionalWeakTable<PlottingTable, ContactCache>();
 
+        // Yields the cached hostile air contacts for ac's side (see the note above ContactCacheSec).
         internal static IEnumerable<ObjectBase> HostileAirContacts(Aircraft ac)
         {
             var table = ac._taskforce?.PlottingTable;
@@ -231,6 +253,7 @@ namespace SeaPowerFighterAI
             return best;
         }
 
+        // Returns the object in 'list' closest to ac (3D distance), or null if the list is empty.
         private static ObjectBase Nearest(Aircraft ac, List<ObjectBase> list)
         {
             ObjectBase best = null;
@@ -248,6 +271,121 @@ namespace SeaPowerFighterAI
             return best;
         }
 
+        // Counter-notch (see the class comment) for a fighter still guiding a missile. Overrides vanilla's crank point
+        // and returns true while countering; returns false to leave vanilla in charge (no cue, crew still reacting,
+        // several supported targets, or not in nose-pointing flight).
+        private static bool CounterNotch(Aircraft ac, AircraftStates.EngageAirContact parent, List<ObjectBase> guidedTargets, CrankState s)
+        {
+            try
+            {
+                AlignUnitToTarget align = parent.currentAlignment;
+                SensorSystemRadar radar = align?._guidedWeapon?._guidingRadarSystem;
+                ObjectBase target = align?._targetObject;
+                FixedWingFlightPhysics mc = ac.Motioncontroller as FixedWingFlightPhysics;
+                // Vanilla Pursuit flies nose-on to its command point (_directPoint), which is what makes the point's
+                // height a descent command; without it we would only half-apply the counter, so leave it to vanilla.
+                if (guidedTargets.Count != 1 || align == null || !align._isGuidingWeapon || target != guidedTargets[0]
+                    || radar == null || !(target is Aircraft) || mc == null || !mc._directPoint)
+                {
+                    s.CounterReactAt = -1;
+                    return false;
+                }
+
+                Vector3 me = ac.transform.position;
+                Vector3 los = target.transform.position - radar.SensorPosition;
+                Vector3 losFlat = new Vector3(los.x, 0f, los.z);
+                NotchModel.RadarClass cls = NotchModel.Classify(radar._systemName);
+                if (cls.HalfWidthKt <= 0f || losFlat.magnitude < MinCrankRangeUnity)
+                {
+                    s.CounterReactAt = -1;
+                    return false;
+                }
+
+                double now = GameTime.missionElapsedTime;
+                float radialKt = Mathf.Abs(Vector3.Dot(target.UnityVelocityVector, los.normalized)) * NotchModel.KtPerUnitSpeed;
+                float lookDownFt = -los.y * NotchModel.UnityToFt;
+                bool beaming = lookDownFt > NotchModel.LookDownMarginFt && radialKt < cls.HalfWidthKt * CounterCueWidthFactor;
+                bool dropped = NotchModel.IsPairDropped(ac, target);
+                bool active = s.Mode == Mode.CounterNotch;
+                if (beaming || dropped)
+                {
+                    s.LastCue = now;
+                }
+                else if (!active || now - s.LastCue > CounterReleaseSec)
+                {
+                    s.CounterReactAt = -1;
+                    return false;
+                }
+
+                // Crew skill: the cue has to be recognised first (same reaction model as the missile defence).
+                if (!active)
+                {
+                    if (s.CounterReactAt < 0)
+                    {
+                        s.CounterReactAt = now + CrewSkillModel.RollReactionSec(ac);
+                    }
+
+                    if (now < s.CounterReactAt)
+                    {
+                        return false;
+                    }
+                }
+
+                // Crank side: opposite to the target's travel across our line of sight, chosen on entry and re-chosen
+                // after the hold time (the target may reverse to the other beam). SignedAngle > 0 = target moving to
+                // our right; a positive RotatePointAroundPivot angle puts the point to our right, so we go negative.
+                Vector3 vFlat = target.UnityVelocityVector;
+                vFlat.y = 0f;
+                if (!active || now - s.ModeSince > MinModeHoldSeconds)
+                {
+                    float across = Vector3.SignedAngle(losFlat, vFlat, Vector3.up);
+                    float side = across >= 0f ? -1f : 1f;
+                    if (!active || side != s.CounterSide)
+                    {
+                        s.CounterSide = side;
+                        s.ModeSince = now;
+                    }
+                }
+
+                // Largest crank that keeps the target inside the radar's view arc (same limits and margin as vanilla:
+                // the target's relative bearing is minus the rotation angle).
+                Vector2 arc = radar._horizontalViewArc;
+                float maxDeg = s.CounterSide < 0f ? arc.y - CounterGimbalMarginDeg : -arc.x - CounterGimbalMarginDeg;
+                float offsetDeg = s.CounterSide * Mathf.Max(0f, maxDeg);
+
+                Vector3 point = Utils.RotatePointAroundPivot(target.transform.position, me, new Vector3(0f, offsetDeg, 0f));
+                float floorY = ac.SurfaceHeightInUnity + CounterMinAglFt / NotchModel.UnityToFt;
+                point.y = Mathf.Max(target.transform.position.y - CounterBelowTargetFt / NotchModel.UnityToFt, floorY);
+                mc.CommandPosition = point;
+
+                if (!active)
+                {
+                    s.ModeTarget = target;
+                    ModLog.Event($"COUNTER-NOTCH start {ac.getUIDAndName()} vs {target.getUIDAndName()} ({(dropped ? "lost in notch" : "beaming")}, radial={radialKt:F0}kt look-down={lookDownFt:F0}ft, radar {radar._systemName}): crank {(s.CounterSide > 0f ? "right" : "left")} {Mathf.Abs(offsetDeg):F0}deg, descend to {point.y * NotchModel.UnityToFt:F0}ft");
+                }
+
+                s.LastSeen = now;
+                // Keep energy while repositioning (vanilla's crank drops to telegraph 3).
+                if (ac.AllowCombatSpeedControl)
+                {
+                    int mil = LeadCore.MilitaryIndex(ac);
+                    if (ac.getTelegraph() != mil)
+                    {
+                        ac.setTelegraph(mil + 1);
+                    }
+                }
+
+                return true;
+            }
+            catch (System.Exception ex)
+            {
+                ModLog.Error("PostShotCrankPatch.CounterNotch", ex);
+                return false;
+            }
+        }
+
+        // Postfix on EngageAirContact.Pursuit.onFixedUpdate: once every guided missile is pitbull, overrides vanilla's
+        // CommandPosition with a defensive beam or a lead-pursuit press, and holds military power.
         private static void Postfix(AircraftStates.EngageAirContact ____parentState, Aircraft ____aircraft)
         {
             if (____parentState?.currentAlignment?._targetObject == null)
@@ -259,12 +397,25 @@ namespace SeaPowerFighterAI
             int guided = ScanGuided(____aircraft, guidedTargets, out bool needsSupport);
             CrankState state = States.GetOrCreateValue(____aircraft);
 
-            // Nothing in flight, or a missile still needs our radar: vanilla owns the maneuver.
+            // Nothing in flight, or a missile still needs our radar: vanilla owns the maneuver, unless the supported
+            // target is notching us (counter-notch).
             if (guided == 0 || needsSupport || guidedTargets.Count == 0)
             {
-                state.Mode = Mode.None;
+                bool countering = guided > 0 && needsSupport && CounterNotch(____aircraft, ____parentState, guidedTargets, state);
+                if (!countering && state.Mode == Mode.CounterNotch)
+                {
+                    ModLog.Event($"COUNTER-NOTCH end {____aircraft.getUIDAndName()}: no longer needed, vanilla crank resumes.");
+                }
+
+                state.Mode = countering ? Mode.CounterNotch : Mode.None;
                 state.Logged = false;
                 return;
+            }
+
+            // All missiles pitbull: the counter-notch no longer applies; choose the post-pitbull mode afresh.
+            if (state.Mode == Mode.CounterNotch)
+            {
+                state.Mode = Mode.None;
             }
 
             Vector3 me = ____aircraft.transform.position;
@@ -367,6 +518,7 @@ namespace SeaPowerFighterAI
                 int mil = LeadCore.MilitaryIndex(____aircraft);
                 if (____aircraft.getTelegraph() != mil)
                 {
+                    // Aircraft.setTelegraph takes a 1-based value (stores telegraph - 1); getTelegraph is 0-based.
                     ____aircraft.setTelegraph(mil + 1);
                 }
             }

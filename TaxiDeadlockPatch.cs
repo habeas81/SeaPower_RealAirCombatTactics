@@ -35,11 +35,15 @@ namespace SeaPowerFighterAI
         private static int _failures;
         private static bool _disabled;
 
+        // Resolves the patch target, SeaPower.GroundTaxiPhysics.OnFixedUpdate, by name.
         public static System.Reflection.MethodBase TargetMethod()
         {
             return AccessTools.Method(AccessTools.TypeByName("SeaPower.GroundTaxiPhysics"), "OnFixedUpdate");
         }
 
+        // Prefix on GroundTaxiPhysics.OnFixedUpdate: tracks how long this aircraft has been held by traffic and, once a
+        // mutual standoff passes StandoffSeconds, zeroes both aircraft's _taxiInterval for this tick so it can move.
+        // __state carries the original intervals (or null) to the Postfix; never skips the original.
         public static void Prefix(MotionController __instance, bool ___holdPosition, bool ___useCommandPosition,
             bool ____allowMovement, bool ___backTaxi, ref object __state)
         {
@@ -98,6 +102,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Postfix on GroundTaxiPhysics.OnFixedUpdate: restores the _taxiInterval values the Prefix zeroed, if any.
         public static void Postfix(object __state)
         {
             if (__state is Restore r)
@@ -120,6 +125,8 @@ namespace SeaPowerFighterAI
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ObjectBase, SiblingCache> Siblings =
             new System.Runtime.CompilerServices.ConditionalWeakTable<ObjectBase, SiblingCache>();
 
+        // Returns the first other air unit on the same parent (carrier/airfield) inside this aircraft's taxi cone
+        // (backwards cone when backTaxi), or null if nothing is blocking it.
         private static ObjectBase FindBlocker(MotionController mc, ObjectBase me, bool backTaxi)
         {
             ObjectBase parent = mc.transform.parent != null ? mc.transform.parent.GetComponent<ObjectBase>() : null;
@@ -151,11 +158,14 @@ namespace SeaPowerFighterAI
             return null;
         }
 
+        // True if 'other' sits in the forward taxi cone of 'self' (assumes self is taxiing forwards).
         private static bool IsBlockedBy(ObjectBase self, ObjectBase other)
         {
             return InCone(self, other, false);
         }
 
+        // True if 'to' is within the larger of the two taxi intervals (Unity units) and within ConeDegrees of
+        // from's taxi direction, mirroring the vanilla traffic check.
         private static bool InCone(ObjectBase from, ObjectBase to, bool backTaxi)
         {
             float interval = Math.Max(from._obp._taxiInterval, to._obp._taxiInterval);
@@ -169,6 +179,7 @@ namespace SeaPowerFighterAI
             return Math.Abs(Utils.AngleOffAroundAxis(delta, forward, from.transform.up)) <= ConeDegrees;
         }
 
+        // Logs a patch exception and disables the patch after MaxFailures so a persistent error cannot spam the log.
         private static void Fail(Exception ex)
         {
             ModLog.Error("TaxiDeadlockPatch", ex);

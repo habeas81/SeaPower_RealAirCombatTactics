@@ -38,11 +38,15 @@ namespace SeaPowerFighterAI
 
         private static readonly Dictionary<Aircraft, State> States = new Dictionary<Aircraft, State>();
 
+        // True while the aircraft is flying a post-defence search.
         public static bool IsActive(Aircraft ac) => ac != null && States.ContainsKey(ac);
 
         // Map status tag, in the same family as missile defence's DEF-NOTCH / DEF-REV / DEF-LDM.
         public static string Label(Aircraft ac) => IsActive(ac) ? "DEF-SEARCH" : null;
 
+        // Starts a search for SearchMinutes. threatFrom is a vector from the aircraft toward the threat (only its horizontal
+        // direction is used); shooter and reason are for the log. Does nothing if disabled, already searching, the aircraft
+        // already has a target, is heading home, or is a player aircraft the settings exclude.
         public static void Start(Aircraft ac, Vector3 threatFrom, ObjectBase shooter, string reason = "survived a missile")
         {
             if (!Enabled || ac == null || ac.IsDestroyed || States.ContainsKey(ac) || !(ac.Motioncontroller is FixedWingFlightPhysics mc))
@@ -84,27 +88,8 @@ namespace SeaPowerFighterAI
             Reassert(ac);
         }
 
-        // Mutual support: when a formation member is shot at (or shot down), its wingmen do not fly on as if nothing
-        // happened. Each one that is free (not defending, searching or attacking) starts the same search toward the point
-        // the missile came from; under Weapons Tight/Free the game's AI then engages the shooter once it is seen.
-        public static void SupportWingmen(Aircraft ac, Vector3 threatPoint, ObjectBase shooter, string reason)
-        {
-            if (!Enabled || ac?.Formation?.Stations == null)
-            {
-                return;
-            }
-
-            foreach (Station st in ac.Formation.Stations)
-            {
-                if (!(st?.UnitObject is Aircraft mate) || mate == ac || mate.IsDestroyed || MissileDefense.IsActive(mate) || IsActive(mate))
-                {
-                    continue;
-                }
-
-                Start(mate, threatPoint - mate.transform.position, shooter, $"{reason}: {ac.getUIDAndName()}");
-            }
-        }
-
+        // Ends the search: restores the flight model's position-override flag (via Handback) and the pre-search
+        // desired altitude, and logs why.
         public static void Stop(Aircraft ac, string why)
         {
             if (ac == null || !States.TryGetValue(ac, out State s))
@@ -126,6 +111,8 @@ namespace SeaPowerFighterAI
             ModLog.Event($"DEFENSE search end {ac.getUIDAndName()}: {why}.");
         }
 
+        // Per-physics-tick update: stops the search when any end condition is met, otherwise switches to the
+        // next weave leg every LegSec seconds.
         public static void Tick(Aircraft ac)
         {
             if (!States.TryGetValue(ac, out State s))
@@ -172,6 +159,7 @@ namespace SeaPowerFighterAI
             ac.DesiredAltitude.Value = s.WantAlt;
         }
 
+        // Sets the steering point AimNm ahead on the current leg's heading (threat axis +/- WeaveDeg, alternating by leg).
         private static void Aim(Aircraft ac, State s)
         {
             float hdg = s.AxisHdg + ((s.Leg & 1) == 0 ? WeaveDeg : -WeaveDeg);
@@ -183,6 +171,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // True if the aircraft's AI already has something to attack (a current target or a queued one).
         private static bool HasTarget(Aircraft ac) =>
             ac._ai != null && (ac._ai._objectToDestroy != null || ac._ai._objectsToDestroyList.Count > 0);
 
@@ -214,12 +203,14 @@ namespace SeaPowerFighterAI
             return null;
         }
 
+        // Normalises a heading in degrees to the range [0, 360).
         private static float Norm(float h) => (h % 360f + 360f) % 360f;
     }
 
     [HarmonyPatch(typeof(Aircraft), "OnFixedUpdate")]
     public static class PostDefenseSearchTickPatch
     {
+        // Runs after Aircraft.OnFixedUpdate and advances that aircraft's search, if it has one.
         private static void Postfix(Aircraft __instance)
         {
             PostDefenseSearch.Tick(__instance);
@@ -229,6 +220,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(FixedWingFlightPhysics), "CalculatePositionAndAltitudeErrors")]
     public static class PostDefenseSearchReassertPatch
     {
+        // Runs before FixedWingFlightPhysics.CalculatePositionAndAltitudeErrors so the search's steering point and
+        // altitude are in place when the flight model computes its errors. Never skips the original.
         private static void Prefix(FixedWingFlightPhysics __instance)
         {
             if (__instance._ac is Aircraft ac)

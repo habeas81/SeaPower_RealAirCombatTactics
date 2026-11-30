@@ -11,6 +11,8 @@ namespace SeaPowerFighterAI
     {
         // Diagnostic only: installed only when diagnostics are enabled.
         private static bool Prepare() => ModLog.Diagnostics;
+        // Postfix on ObjectBase.AddEngageTask: logs an "ENGAGE TASK" line (Verbose only) when an aircraft gets a task
+        // against a non-weapon air target.
         private static void Postfix(ObjectBase __instance, EngageTask engageTask)
         {
             try

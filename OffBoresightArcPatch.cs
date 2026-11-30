@@ -22,6 +22,8 @@ namespace SeaPowerFighterAI
 
         private static readonly Dictionary<int, double> LastLog = new Dictionary<int, double>();
 
+        // True when `point` (world position) lies inside one of the weapon's horizontal firing arcs, measured as a
+        // relative bearing (deg, -180..180) from the carrier's yaw; same arc test as vanilla RelativeBearingInFiringArcs.
         private static bool IsInArc(WeaponSystem ws, Vector3 point)
         {
             Vector3 v = point - ws._baseObject.transform.position;
@@ -42,6 +44,8 @@ namespace SeaPowerFighterAI
             return false;
         }
 
+        // Postfix on WeaponSystem.targetIsInFiringArc: for an aircraft's air-to-air missile, flips a false result to true
+        // when the actual target (not the aim point) is inside the arc. Never turns true into false.
         public static void Postfix(WeaponSystem __instance, Vector3 interceptPosition, ref bool __result)
         {
             try

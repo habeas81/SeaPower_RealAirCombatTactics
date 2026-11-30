@@ -96,6 +96,8 @@ namespace SeaPowerFighterAI
         private static readonly Dictionary<string, RadarClass> Cache = new Dictionary<string, RadarClass>();
         private static readonly HashSet<string> LoggedUnknown = new HashSet<string>();
 
+        // Returns the notch class for a radar system name: exact Known entry, else first Table regex match, else PD
+        // (logged once). An empty name is treated as PD. Results are cached per name.
         public static RadarClass Classify(string radarName)
         {
             if (string.IsNullOrEmpty(radarName))
@@ -143,11 +145,13 @@ namespace SeaPowerFighterAI
         public const double ChaffBloomSeconds = 8.0;   // how long the bloom lasts
         private static readonly Dictionary<ObjectBase, double> ChaffUntil = new Dictionary<ObjectBase, double>();
 
+        // Starts (or restarts) the chaff bloom window for this target, ChaffBloomSeconds from now.
         public static void StartChaffBloom(ObjectBase target)
         {
             ChaffUntil[target] = GameTime.missionElapsedTime + ChaffBloomSeconds;
         }
 
+        // Notch half-width multiplier for this target: ChaffBloomScale while its bloom lasts, else 1.
         public static float ChaffBloomFactor(ObjectBase target)
         {
             return ChaffUntil.TryGetValue(target, out double until) && GameTime.missionElapsedTime < until ? ChaffBloomScale : 1f;
@@ -279,6 +283,8 @@ namespace SeaPowerFighterAI
     [HarmonyPatch(typeof(SearchRadar), "createRadarEchoes")]
     public static class NotchContextSearchRadar
     {
+        // Prefix on SearchRadar.createRadarEchoes: records this radar's host object, name and notch class as the
+        // current emitter for NotchEchoPatch.
         private static void Prefix(SearchRadar __instance)
         {
             try
@@ -293,6 +299,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Clears the emitter context after the sweep (runs even if the original throws), so unrelated
+        // createRadarEcho calls are not notch-filtered.
         private static void Finalizer()
         {
             NotchModel.CtxSource = null;
@@ -305,6 +313,8 @@ namespace SeaPowerFighterAI
     {
         private static readonly FieldInfo AmmoField = AccessTools.Field(typeof(SeekerBase), "_ammoObject");
 
+        // Prefix on ActiveRadarSeeker.searchForTarget: sets the missile carrying the seeker as the current emitter,
+        // with the Seeker notch class.
         private static void Prefix(ActiveRadarSeeker __instance)
         {
             try
@@ -320,6 +330,7 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Clears the emitter context after the seeker search (runs even if the original throws).
         private static void Finalizer()
         {
             NotchModel.CtxSource = null;
@@ -330,6 +341,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch]
     public static class NotchEchoPatch
     {
+        // Picks the long RadarCalculator.createRadarEcho overload (more than 10 parameters); null if not found.
         private static MethodBase TargetMethod()
         {
             foreach (MethodInfo m in typeof(RadarCalculator).GetMethods(BindingFlags.Public | BindingFlags.Static))
@@ -343,6 +355,8 @@ namespace SeaPowerFighterAI
             return null;
         }
 
+        // Postfix on createRadarEcho: turns a successful echo into "no echo" (__result = false) when the current emitter
+        // has the contact in its notch past the dwell time. Does nothing outside a context patch.
         private static void Postfix(Vector3 sourcePosition, ObjectBase potentialContact, bool ignoreAspect, ref bool __result)
         {
             // ignoreAspect calls are max-range queries, not detections, so they are left alone.
@@ -369,6 +383,7 @@ namespace SeaPowerFighterAI
     [HarmonyPatch]
     public static class NotchFcrPatch
     {
+        // Picks the RadarCalculator.GetFCRDetectionRange overload that takes a SensorSystemRadar; null if not found.
         private static MethodBase TargetMethod()
         {
             foreach (MethodInfo m in typeof(RadarCalculator).GetMethods(BindingFlags.Public | BindingFlags.Static))
@@ -390,6 +405,8 @@ namespace SeaPowerFighterAI
             return null;
         }
 
+        // Postfix on GetFCRDetectionRange: sets the returned detection range to 0 when the radar's host has the target
+        // notched, so fire-control lock fails.
         private static void Postfix(Vector3 sourcePosition, SensorSystemRadar radarSystem, ObjectBase targetObject, ref float __result)
         {
             if (__result <= 0f)

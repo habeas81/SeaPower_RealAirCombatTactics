@@ -61,6 +61,8 @@ namespace SeaPowerFighterAI
             public bool Any => Search || Fc || Sonar;
         }
 
+        // Prefix on the MapUnitViewModel.ContactInfoLine3 setter: appends the emitter/target/status tag to the incoming
+        // 'value' before the game stores it (friendly missiles get only a guidance-state tag). Never skips the original.
         public static void Prefix(MapUnitViewModel __instance, MapLayer ____infoEmissionsLayer, ref string value)
         {
             if (!Enabled)
@@ -265,6 +267,7 @@ namespace SeaPowerFighterAI
             return e;
         }
 
+        // ORs into 'e' the air/ground roles of each operable, switched-on radar (FC radars only while guiding).
         private static void AddRadars(ref Emitters e, List<SensorSystemRadar> radars, bool fireControl)
         {
             foreach (SensorSystemRadar r in radars)
@@ -295,17 +298,20 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // True if the unit carries any radar or active sonar at all (units with none get no tag).
         private static bool HasEmitterFitted(ObjectBaseParameters p)
         {
             return p._airSearchRadars.Count + p._surfaceSearchRadars.Count + p._searchRadarSystems.Count
                 + p._targetingRadarSystems.Count + p._activeSonarSystems.Count > 0;
         }
 
+        // Returns the role suffix for a radar label: "-A/G", "-G" or "-A".
         private static string RoleSuffix(bool air, bool ground)
         {
             return air && ground ? "-A/G" : ground ? "-G" : "-A";
         }
 
+        // Appends "XMIT" followed by the RDR / FC / SON entries that are set in 'e'.
         private static void AppendEmitters(StringBuilder sb, Emitters e)
         {
             sb.Append("XMIT");
@@ -325,6 +331,8 @@ namespace SeaPowerFighterAI
             }
         }
 
+        // Friendly unit: ground-truth tag " [XMIT ... | TGT ...]", or EMCON/SILENT when nothing radiates.
+        // Returns an empty string for units with no emitters fitted.
         private static string BuildFriendlyTag(ObjectBase obj)
         {
             if (!HasEmitterFitted(obj._obp))
@@ -409,6 +417,7 @@ namespace SeaPowerFighterAI
             var sb = new StringBuilder();
             int count = 0;
 
+            // Appends t's map contact ID once, skipping nulls, destroyed units, weapons and anything past MaxTargetsShown.
             void Add(ObjectBase t)
             {
                 if (t == null || t.IsDestroyed || t.isWeapon() || count >= MaxTargetsShown || !seen.Add(t))

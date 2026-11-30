@@ -23,13 +23,16 @@ A Harmony 2 code mod (loaded by the Anchor Chain chainloader) for *Sea Power: Na
 
 **Radar and notch**
 - Passive Doppler notch model for aircraft radars and missile seekers: flying at the right angle to the beam hides a target in ground clutter. Chaff widens the notch for a short time.
-- Mid-course guidance link is cut while the shooter's radar cannot see a notched target; the missile coasts on its last track.
+- Mid-course guidance link is cut while the shooter's radar cannot see a notched target; the missile coasts on its last track. Semi-active missiles go blind and self-destruct if not re-acquired within 10 s.
+- Counter-notch: a fighter guiding a missile at a notching target cranks and descends to pull it out of the clutter.
 - Manual notch assist for the player (bottom-bar NOTCH button and map right-click menu).
 
 **Automated missile defence**
 - On a detected incoming missile: notch, chaff, Split-S / Immelman reversal inside the notch, hold, pitbull re-notch, kinematic weave, last-ditch pull.
 - A pilot fighting for his life does not obey steering orders: a player order given during a defence shows "Unable, defending" and is followed once the threat is resolved. Orders with no threat to life are obeyed at once.
-- Post-defence search: after surviving a missile with nothing of its own to re-engage, an aircraft (AI sides by default) weaves toward where the shot came from for a few minutes, radar on, checking its own and its wingman's six, until it sees a hostile, is shot at again or the time runs out. Wingmen of an aircraft that is shot at or shot down do the same. Map tag `DEF-SEARCH`; config `[PostDefenseSearch]`.
+- Post-defence search: after surviving a missile with nothing of its own to re-engage, an aircraft with air-to-air missiles (AI sides by default) weaves toward where the shot came from for a few minutes, radar on, checking its own and its wingman's six, until it sees a hostile, is shot at again or the time runs out. Map tag `DEF-SEARCH`; config `[PostDefenseSearch]`.
+- Formation tactics: the defender leaves its formation (a defending leader hands over the lead). Mates with a missile for the shooter attack it, others that can fight search for it, and bombers carry on with the mission. Afterwards the defender rejoins, or returns to base if it has nothing left to attack with.
+- Bombers break off a bombing run to defend when the jettison setting for their weapons status allows it (not on Free by default).
 
 **Crew skill**
 - Green to Ultra scales reaction delay, notch accuracy, last-ditch timing and air-to-air launch range.
@@ -38,6 +41,17 @@ A Harmony 2 code mod (loaded by the Anchor Chain chainloader) for *Sea Power: Na
 - Verbose tracing (pursuit/missile traces, command log, missile-hold log, loadout dump) costs frame time and is disabled. To enable it for a bug report, set `Diagnostics = true` in `BepInEx\config\` (`<plugin guid>.cfg`, created on first run) and restart. The log is capped at 20 MB.
 
 ## Patch notes
+
+**v0.9.5**
+- Fixed: game errors (`NullReferenceException` in `PrepareLaserDesignator`) when an aircraft carrying laser-guided bombs jettisoned them; guided bombs are now released directly.
+- Fixed: the defensive Split-S / Immelman drifted out of the notch while the nose was near the vertical. The loop is now held in the notch plane all the way round.
+- New: semi-active missiles (AIM-7 and similar) can be notched. When the guiding radar loses a notched target the missile flies blind; it resumes if the radar re-acquires within 10 s, otherwise it self-destructs. During that time the shooter keeps guiding it and does not fire again.
+- New: counter-notch. A fighter guiding a missile at a target that is notching it cranks to its radar limit on the far side of the target's travel and descends below the target to pull it out of the ground clutter.
+- New: bombers can break off a bombing run to defend against a missile when the jettison setting for their weapons status allows it. On weapons Free (default) the strike stays committed, as before.
+- New: formation tactics in a missile defence. The defender leaves the formation (a defending leader hands the lead to the nearest wingman, who keeps flying the route); mates with a missile for the shooter attack it; bombers without air-to-air weapons carry on with the mission. Afterwards the defender rejoins, or returns to base if it has nothing left to attack with (and a base or mission recovery point to go to).
+- Changed: only aircraft with air-to-air missiles search for the shooter after a defence; bombers stay on their mission.
+- Fixed: after a combat jettison the aircraft still believed it could strike, so the game's Winchester (out of weapons, go home) never triggered.
+- Log: a "bombs kept" line says when weapons status keeps a strike committed under missile attack.
 
 **v0.9.4**
 - Updated for Sea Power 0.9.0. Requires Anchor Chain 1.2.0 with its 1.2.0 preloader.
@@ -117,7 +131,7 @@ and mirrors it into the game's `StreamingAssets`. In VS Code, `Ctrl+Shift+B` run
 
 ## Status
 
-v0.9.4 Beta. Tuning is done through log-driven test missions; constants are at the top of each source file.
+v0.9.5 Beta. Tuning is done through log-driven test missions; constants are at the top of each source file.
 
 ## License
 
